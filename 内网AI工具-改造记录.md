@@ -364,6 +364,62 @@ export const DEFAULT_DOCUMENT_CONTEXT_WINDOW = 131_072; // 内网模型 n_ctx
 
 ---
 
+### 13. 内网发布源与客户端「检查更新」（2026-12-09）
+
+**问题**：安装包发不出去，「检查更新」指向 GitHub Releases，内网点了必然超时，每次发版都得挨个发链接。
+
+**服务器**（192.168.1.86，Ubuntu 24.04，用户 `gzw`）：
+
+| 项 | 值 |
+|---|---|
+| 发布目录 | `/home/gzw/www/intranet-ai/` |
+| 服务 | 用户级 systemd `intranet-ai-feed.service`，`python3 ~/www/intranet-ai-feed.py` |
+| 端口 | 8081（8080 被 Stratra 的 python 服务占着，不动） |
+| 下载页 | `http://192.168.1.86:8081/` |
+| 清单 | `http://192.168.1.86:8081/latest.json` |
+
+没有 nginx、没有免密 sudo、没有 node/bun —— 所以用 Python 标准库的 `ThreadingHTTPServer` 写了个带日志的静态服务（`intranet-ai-feed.py`），配 systemd 用户实例 `Restart=always`。**注意 `Linger=no`**：服务器重启后要等 `gzw` 登录才会自启，长期部署需要 root 执行 `loginctl enable-linger gzw`。
+
+**客户端改动**：
+
+- `updates/index.ts` 新增 `UPDATE_FEED_BASE = "http://192.168.1.86:8081"` 与 `fetchIntranetFeed()`（8s 超时、`cache: "no-store"`）。
+- `api/handlers/update.ts` 的 `update/check` 整段换掉：不再走「GitHub HEAD 302 拿 tag + API 拿 asset」那套，改读 `latest.json`，只比版本号。失败返回明确文案「连不上内网发布服务器」，不再报「无法连接 GitHub」。
+- `update/download` 的 URL 白名单放行发布源：原来一刀切要求 `https://`，内网没证书，改成「发布源 host 允许 http，其余仍必须 https」。
+- 关于页把「检查更新」加回来（上一轮删掉了），点开有新版才弹 `UpdateDialog`，无新版 toast 提示当前版本。
+
+**发布一条命令**：`publish.cmd <版本号> "说明1;说明2"`（`--skip-build` 只上传）。内部做五件事：编译后端 → 构建前端 → 打 NSIS → 生成带 SHA-256 的 `latest.json` → scp 上传 + curl 自检。
+
+---
+
+### 14. 模型名动态同步（2026-12-09）
+
+**问题**：`INTERNAL_MODEL_NAME` 是编译期常量，`applyInternalEntryOnly()` 每次启动都用它覆盖 state。服务端换模型 = 改代码 + 编译 + 打包 + 全员重装，半小时起步。
+
+**方案：三级兜底，实时探测优先**
+
+```
+① 代码常量（出厂默认，从没同步成功过时用）
+        ↓ 启动后 2s 异步覆盖
+② state.settings.internalModelSync（上次同步成功的值，服务器连不上时用）
+        ↓ 启动后异步探测
+③ 服务端实时值（/v1/models + /props）
+```
+
+为什么探测而不是配置文件：llama.cpp 换 `-m` 参数，`/v1/models` 自动就报出新名字，不需要谁记得去改服务器上的 JSON。配置文件还得有人维护，反而多一个出错环节 —— 真正需要配置的是探测不出来的东西（中文显示名），那个由 `displayName` 字段带。
+
+**关键实现**：
+
+- `model-providers/index.ts` 的 `syncInternalModel()`：GET `/v1/models` 取第一个 id（8s 超时），GET `/props` 取 `default_generation_settings.n_ctx`（拿不到就保留旧值，`/props` 是 llama.cpp 扩展接口，vLLM 没有）。整体不抛异常，返回 `{ ok, modelId, contextWindow, changed, error? }`。
+- `scheduleInternalModelSync()`：bootstrap 末尾调用，`setTimeout 2s` + `unref()`，不阻塞启动。
+- `model-limits.ts` 新增运行时窗口表 `registerSelfHostedContextWindow()`：编译期那张 `SELF_HOSTED_CONTEXT_WINDOWS` 只作兜底，运行期以实测 `n_ctx` 为准（用量环分母 + pi 自动压缩阈值都读它）。
+- `applyInternalEntryOnly()` 加载时把 `internalModelSync` 缝回模型行；**`model.id`（逻辑 id）恒定不动**，会话里存的是它，改名只动外层 `modelId`，历史不断链。
+- 安全阀：同步来的模型名必须匹配 `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,190}$`。换行能拆 HTTP 头，空白能破坏请求参数，不能让网络来的字符串直接进请求体。
+- 设置 › 关于 显示「当前模型 / 上下文 / 上次同步时间」，带「立即检测」按钮（`GET internal-model`、`POST internal-model/sync`，写操作限回环地址）。
+
+**顺带的好处**：`n_ctx` 实测后，窗口不再靠人对着 `-c` 参数手改常量。
+
+---
+
 ## 三、环境与构建
 
 ### 依赖
