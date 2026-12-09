@@ -330,6 +330,29 @@ export const DEFAULT_DOCUMENT_CONTEXT_WINDOW = 131_072; // 内网模型 n_ctx
 
 ---
 
+### 11. 启动弹「MCP 服务器配置有误」（2026-12-09 修复）
+
+**现象**：启动后右上角红条「MCP 服务器配置有误，请前往设置检查」，点无可点。
+
+**根因**：`state.json` 里残留一条 `url` 为空、`name` 为空的 MCP 服务器（`enable: true`）——当年点过一次「新增」没填完。启动时 `McpHealthSupervisor` 对它探活，`tools/mcp.ts` 抛 `MCP server URL must be http(s)`，`classifyMcpFailure` 判 `config_error`，`mcp-health-store` 弹 toast（文案写死「前往设置检查」）。而第 9 项已经把「设置 › 拓展 › MCP」整页摘掉，提示指向一个不存在的页面——用户看得见、改不了。
+
+**两层修法**（一层治本次数据，一层治以后的同类死路）：
+
+| 层 | 位置 | 做法 |
+|---|---|---|
+| 数据 | `persistence/state-load.ts` `applyInternalEntryOnly()` | 剔除残渣：`id` 非空 **且** `url` 匹配 `^https?://` 才保留。引擎只实现 streamable_http / SSE 两种传输，无地址者永远连不上；真实服务器原样保留 |
+| 界面 | `web-ui/app/root.tsx` | 摘掉 `useMcpHealthSubscription()`，删除 `stores/mcp-health-store.ts`（设置页删掉后它已无消费者，唯一产出就是这条指向死页面的 toast）|
+
+**不动的部分**：后端 Supervisor 照旧探活（它的价值是给真实服务器预填 session 缓存，让下一次工具调用是热的）；MCP 工具调用失败仍由消息流里的 `mcp_failed_*` 失败卡如实呈现，不靠这个全局 toast。
+
+**回归**：`persistence/internal-entry-only.test.ts` 新增 3 条——空壳剔除且真实服务器保留、非 http(s) 与 stdio 形态一并剔除、全空时收敛成空表不报错。
+
+**验证**：替换后重启，`state.json` 的 `mcpServers` 已落盘为 `[]`，`server.log` 无 MCP 探活记录，界面无红条。
+
+**顺带**：`bun run compile` 会重写 `pc-server/assets/bash-bundle.version.json`（msys2 目录 mtime 变化 → 版本戳与 sha256 变），属构建噪音，提交前 `git checkout --` 还原。
+
+---
+
 ## 三、环境与构建
 
 ### 依赖
@@ -464,7 +487,7 @@ cargo build --release --features tauri/custom-protocol
 
 **新增测试**：
 - `pc-server/files/xlsx.test.ts`（6 条，含 O(n²) 性能回归）
-- `pc-server/persistence/internal-entry-only.test.ts`（7 条，模型入口收敛）
+- `pc-server/persistence/internal-entry-only.test.ts`（10 条，模型入口收敛 + MCP 残渣收敛）
 - `pc-server/inference-engine/message-builder.clamp.test.ts`（8 条，附件预算与截断）
 
 **被跳过的 4 条上游测试**（与「出厂只有内网入口」冲突，保留原文并标注 skip，便于将来对照）：
