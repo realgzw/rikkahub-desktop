@@ -5,7 +5,6 @@
 // 还在跑,回来时照样显示转圈。
 import { create } from "zustand";
 
-import { openSettingsDialog } from "~/stores/settings-dialog-store";
 import type {
   EnginePluginDetailDto,
   EnginePluginListDto,
@@ -146,7 +145,7 @@ export function setPluginsScrolled(scrolled: boolean): void {
   if (usePluginsViewStore.getState().scrolled !== scrolled) usePluginsViewStore.setState({ scrolled });
 }
 
-/** 把栈设成「首页 → 这个插件的详情」;已经停在它的详情上则不动。深链是「进入这一页」,不做滑入。 */
+/** 把栈设成「首页 → 这个插件的详情」;已经停在它的详情上则不动。 */
 export function showPluginDetail(pluginId: string, tab?: PluginDetailTab): void {
   usePluginsViewStore.setState((state) => {
     const top = topPluginView(state.stack);
@@ -155,18 +154,9 @@ export function showPluginDetail(pluginId: string, tab?: PluginDetailTab): void 
   });
 }
 
-export function pluginDetailSearch(pluginId: string, tab?: PluginDetailTab): string {
-  const params = new URLSearchParams({ section: "extensions", sub: "plugins", plugin: pluginId });
-  if (tab) params.set("tab", tab);
-  return `?${params.toString()}`;
-}
-
-/** 深链:别处(工具卡的否决署名、MCP 页的「来自插件」、选择列表)跳到一个插件的详情。查询串里也带上插件 id,
- *  新开的页面(没有内存里的栈)由插件页挂载时读出。 */
-export function openPluginDetail(pluginId: string, tab?: PluginDetailTab): void {
-  showPluginDetail(pluginId, tab);
-  openSettingsDialog(pluginDetailSearch(pluginId, tab));
-}
+// 内网专用(2026-12-09):「拓展 › 插件」页已下线,原来拼 `?section=extensions&sub=plugins`
+// 打开设置再定位到插件详情的深链(pluginDetailSearch / openPluginDetail)随之删除——
+// 目标页不存在,留着只会把用户扔到别的设置页。插件运行时仍会用到本文件其余视图状态。
 
 export function parsePluginDetailTab(value: string | null): PluginDetailTab | undefined {
   return value === "overview" || value === "tools" || value === "audit" ? value : undefined;

@@ -1,5 +1,6 @@
-// components/settings/data/backup.tsx — 数据管理 › 备份与恢复:本地备份与恢复、上次云端恢复报告、WebDAV、S3。
-// WebDAV / S3 的配置表单在同目录 webdav.tsx / s3.tsx,远端操作共用 remote.tsx。
+// components/settings/data/backup.tsx — 数据管理 › 备份与恢复:本地导出、本地导入、上次恢复报告。
+// 内网专用(2026-12-09):WebDAV / S3 两块远端备份已删(它们都要连外部存储,内网连不出去),
+// 只留本地 zip 的备份与恢复。老 state 里的 webDavConfig / s3Config 原样保留,不清数据。
 
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -22,8 +23,6 @@ import {
   useSchemaStatus,
 } from "~/components/settings/data/android-compat";
 import { BackupProgress } from "~/components/settings/data/progress";
-import { S3BackupCard } from "~/components/settings/data/s3";
-import { WebDavBackupCard } from "~/components/settings/data/webdav";
 import { AssistantRecoveryCard } from "~/components/settings/data/assistant-recovery";
 
 export function BackupSection({
@@ -39,8 +38,6 @@ export function BackupSection({
     useBackupTaskStore();
   const exportProgress = exportTotalBytes > 0 ? Math.round((exportedBytes / exportTotalBytes) * 100) : 0;
   const [schemaStatus, setSchemaStatus] = useSchemaStatus();
-  // 远端备份不含对话的提示徽标:只在 APP端适配卡启用且确认未注册时出现(未知态不画)。
-  const chatUnsyncable = ANDROID_COMPAT_CARD_ENABLED && schemaStatus != null && !schemaStatus.hasAndroidSchema;
 
   // 导出前确认走全局 confirmDialog:它挂在 root、z 序在设置模态之上。此前手写的
   // fixed 遮罩渲染在模态 DialogContent 内部,而 DialogContent 带 transform(成为 fixed 的
@@ -352,8 +349,6 @@ export function BackupSection({
         ) : null}
       </SettingsGroup>
         <RestoreReport report={settings.lastRestoreReport} />
-        <WebDavBackupCard config={settings.webDavConfig} chatUnsyncable={chatUnsyncable} />
-        <S3BackupCard config={settings.s3Config} chatUnsyncable={chatUnsyncable} />
       </SettingsStack>
       {/* 恢复卡自带扫描门控:无缺失时不渲染,放在栈尾不占健康用户的视野 */}
       <AssistantRecoveryCard />

@@ -404,7 +404,8 @@ export function ProvidersSection({
       scroll
       list={
         <div className="space-y-1">
-          <SettingsListAddButton label={t("settings:providers.add")} onClick={() => void addProvider()} />
+          {/* 内网专用:不再提供「添加供应商」——入口地址/模型固定在后端常量里,
+              多一个入口只会让模型解析出现分支。要换机器改代码重编译。 */}
           {settings.providers.map((provider, index) => (
             <SettingsListRow
               key={provider.id}
@@ -412,14 +413,6 @@ export function ProvidersSection({
               index={index}
               active={provider.id === draft.id}
               onSelect={() => setSelectedId(provider.id)}
-              onMove={moveProvider}
-              actions={[
-                copyRowAction(() => copyProviderById(provider.id)),
-                // 至少保留一个供应商:只剩一个时不给删除(菜单项在、点了却没有反应)。
-                ...(settings.providers.length > 1
-                  ? [deleteRowAction(() => deleteProviderById(provider.id))]
-                  : []),
-              ]}
               badge={
                 provider.authMode === "oauth" ? (
                   <StatusBadge tone="brand">{t("settings:providers.oauth.badge")}</StatusBadge>
@@ -439,6 +432,10 @@ export function ProvidersSection({
       }
     >
       <div className="@container">
+        {/* 内网专用:入口只读。地址/模型以 pc-server 的代码常量为准,这里用 disabled fieldset
+            一次性禁掉整块可编辑控件(含「测试连接」「获取模型列表」),避免本地改出一个连不上
+            的假入口——后端 normalizeState 每次启动也会把它收敛回代码常量。 */}
+        <fieldset disabled className="m-0 min-w-0 border-0 p-0">
         <SettingsStack>
           <SettingsDetailHeader
             title={draft.name}
@@ -447,14 +444,18 @@ export function ProvidersSection({
             onTitleCommit={(name) => patchDraft({ name })}
             description={textValue(draft.shortDescription) || t(providerFormatLabelKey(kind, draft))}
             action={
-              <label className="flex items-center gap-2 text-sm text-[var(--ds-text-secondary)]">
-                {t("settings:providers.enabled_label")}
-                <Switch
-                  checked={draft.enabled}
-                  disabled={fetchingModels}
-                  onCheckedChange={(enabled) => void handleToggleEnabled(enabled)}
-                />
-              </label>
+              <div className="flex items-center gap-2">
+                {/* 内网专用:明确告知只读,避免用户以为"改不动是坏了"。地址/模型固定在后端常量。 */}
+                <StatusBadge tone="neutral">只读</StatusBadge>
+                <label className="flex items-center gap-2 text-sm text-[var(--ds-text-secondary)]">
+                  {t("settings:providers.enabled_label")}
+                  <Switch
+                    checked={draft.enabled}
+                    disabled={fetchingModels}
+                    onCheckedChange={(enabled) => void handleToggleEnabled(enabled)}
+                  />
+                </label>
+              </div>
             }
           />
 
@@ -699,6 +700,7 @@ export function ProvidersSection({
             status={<AutosaveStatusRow status={autosave.status} onRetry={() => void autosave.saveNow()} />}
           />
         </SettingsStack>
+        </fieldset>
       </div>
     </SettingsSplit>
   );

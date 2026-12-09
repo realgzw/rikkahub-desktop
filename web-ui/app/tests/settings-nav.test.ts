@@ -35,10 +35,12 @@ describe("页键", () => {
   });
 
   test("settingsPageKey 补全缺省或非法的二级", () => {
-    expect(settingsPageKey("network", "port")).toBe("network/port");
-    expect(settingsPageKey("network", null)).toBe("network/search");
-    expect(settingsPageKey("network", "tts")).toBe("network/search");
+    // 网络/语音/数据管理已拍平成单页(代理、语音识别、Web 服务三页删除),sub 一律被忽略。
+    expect(settingsPageKey("network", "port")).toBe("network");
+    expect(settingsPageKey("network", null)).toBe("network");
+    expect(settingsPageKey("network", "tts")).toBe("network");
     expect(settingsPageKey("memory", "anything")).toBe("memory");
+    expect(settingsPageKey("stats", "nope")).toBe("stats/usage");
   });
 
   test("拓展的二级清单与顺序就是拓展类别表", () => {
@@ -48,17 +50,21 @@ describe("页键", () => {
 
 describe("resolveSettingsSub", () => {
   test("合法用之,非法或缺省落第一个,无二级恒 null", () => {
-    expect(resolveSettingsSub("speech", "asr")).toBe("asr");
-    expect(resolveSettingsSub("speech", "nope")).toBe("tts");
-    expect(resolveSettingsSub("speech", undefined)).toBe("tts");
+    expect(resolveSettingsSub("stats", "logs")).toBe("logs");
+    expect(resolveSettingsSub("stats", "nope")).toBe("usage");
+    expect(resolveSettingsSub("stats", undefined)).toBe("usage");
+    // 语音识别页删除后「语音」只剩合成一页,已拍平:任何 sub 都归 null。
+    expect(resolveSettingsSub("speech", "asr")).toBeNull();
     expect(resolveSettingsSub("about", "asr")).toBeNull();
   });
 });
 
 describe("resolveSettingsLocation", () => {
   test("新格式原样解析;sub 不属于该一级时置 null", () => {
-    expect(resolveSettingsLocation("?section=data&sub=server")).toEqual({ section: "data", sub: "server" });
+    // 数据管理已拍平(Web 服务页删除),sub=server 不再合法,归 null。
+    expect(resolveSettingsLocation("?section=data&sub=server")).toEqual({ section: "data", sub: null });
     expect(resolveSettingsLocation("?section=data&sub=asr")).toEqual({ section: "data", sub: null });
+    expect(resolveSettingsLocation("?section=stats&sub=logs")).toEqual({ section: "stats", sub: "logs" });
     expect(resolveSettingsLocation("?section=memory")).toEqual({ section: "memory", sub: null });
   });
 
@@ -70,8 +76,9 @@ describe("resolveSettingsLocation", () => {
 
   test("旧 id 映射到新位置", () => {
     expect(resolveSettingsLocation("?section=providers&providerId=p")).toEqual({ section: "models", sub: "providers" });
-    expect(resolveSettingsLocation("?section=search")).toEqual({ section: "network", sub: "search" });
-    expect(resolveSettingsLocation("?section=proxy")).toEqual({ section: "network", sub: "proxy" });
+    // 搜索引擎与代理两页已删,旧链接落到拍平后的「网络」页。
+    expect(resolveSettingsLocation("?section=search")).toEqual({ section: "network", sub: null });
+    expect(resolveSettingsLocation("?section=proxy")).toEqual({ section: "network", sub: null });
     expect(resolveSettingsLocation("?section=logs")).toEqual({ section: "stats", sub: "logs" });
     // 旧 models(场景模型)与新一级同名,按新语义:交给记忆/默认二级。
     expect(resolveSettingsLocation("?section=models")).toEqual({ section: "models", sub: null });
@@ -79,8 +86,9 @@ describe("resolveSettingsLocation", () => {
   });
 
   test("旧 mcp 分区按 tab 落到拓展的二级", () => {
-    expect(resolveSettingsLocation("?section=mcp&tab=mcp")).toEqual({ section: "extensions", sub: "mcp" });
-    expect(resolveSettingsLocation("?section=mcp&tab=skills")).toEqual({ section: "extensions", sub: "skills" });
+    // MCP / 技能两页已删,这两个 tab 落默认二级(injection)。
+    expect(resolveSettingsLocation("?section=mcp&tab=mcp")).toEqual({ section: "extensions", sub: null });
+    expect(resolveSettingsLocation("?section=mcp&tab=skills")).toEqual({ section: "extensions", sub: null });
     expect(resolveSettingsLocation("?section=mcp&tab=quick")).toEqual({ section: "extensions", sub: "quick" });
     expect(resolveSettingsLocation("?section=mcp&tab=mode")).toEqual({ section: "extensions", sub: "injection" });
     expect(resolveSettingsLocation("?section=mcp&tab=lorebook")).toEqual({ section: "extensions", sub: "injection" });

@@ -24,6 +24,7 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Textarea } from "~/components/ui/textarea";
+import { APP_DISPLAY_NAME } from "~/lib/app-brand";
 import { normalizeImageForModelUpload } from "~/lib/image-normalize";
 import { getModelDisplayName } from "~/lib/display";
 import api, { appendWebAuthQuery } from "~/services/api";
@@ -79,7 +80,7 @@ const ASPECT_RATIOS = [
 ];
 
 export function meta() {
-  return [{ title: `${i18n.t("common:image_page.title")} - RikkaHub` }];
+  return [{ title: `${i18n.t("common:image_page.title")} - ${APP_DISPLAY_NAME}` }];
 }
 
 function modelLabel(model: ProviderModel, fallback: string) {

@@ -1,5 +1,8 @@
-// components/settings/speech.tsx — 语音 › 文字转语音 / 语音识别两页(服务配置与试听)。
+// components/settings/speech.tsx — 语音 › 文字转语音(服务配置与试听)。
 // 每个服务的配置字段由 speech-catalog 声明、speech-fields 渲染,本文件只管列表/选择/保存/试听。
+// 内网专用(2026-12-09):「语音识别」页已删(识别服务都要连外部 API),本文件只剩合成一侧。
+// 老 state 里的 asrProviders / selectedASRProviderId 由 state-load 的 applyInternalEntryOnly 清空,
+// 否则输入框的麦克风入口还在,而设置页已无处可配。
 
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +17,7 @@ import { createId } from "~/lib/id";
 import { patchDisplay } from "~/lib/settings-patch";
 import api from "~/services/api";
 import { confirmDialog } from "~/stores/confirm-store";
-import type { AsrProviderProfile, AsrProviderType, Settings, TtsProviderProfile, TtsProviderType } from "~/types";
+import type { Settings, TtsProviderProfile, TtsProviderType } from "~/types";
 import {
   clone,
   copyRowAction,
@@ -34,10 +37,6 @@ import {
 } from "~/components/settings/shared";
 import { AutosaveStatusRow } from "~/components/settings/autosave-status";
 import {
-  ASR_TYPES,
-  asrFields,
-  asrSpec,
-  createAsrProvider,
   createTtsProvider,
   hasCustomizedAdvanced,
   TTS_TYPES,
@@ -57,10 +56,6 @@ function useTtsTypeLabel() {
     const spec = ttsSpec(type);
     return spec?.labelKey ? t(spec.labelKey) : (spec?.label ?? type);
   };
-}
-
-function asrTypeLabel(type: string) {
-  return asrSpec(type)?.label ?? type;
 }
 
 /** 服务列表的一行:名称 + 类型,当前使用中的打勾。 */
@@ -413,222 +408,5 @@ export function TtsSection({
       </SettingsSplit>
 
     </SettingsStack>
-  );
-}
-
-/** 语音 › 语音识别:语音识别服务列表/详情。 */
-export function AsrSection({
-  settings,
-  onSettings,
-}: {
-  settings: Settings;
-  onSettings: (settings: Settings) => void;
-}) {
-  const { t } = useTranslation();
-  const providers = settings.asrProviders ?? [];
-  const [selectedId, setSelectedId] = React.useState(
-    settings.selectedASRProviderId ?? providers[0]?.id ?? "",
-  );
-  const selected = providers.find((provider) => provider.id === selectedId) ?? providers[0];
-  const [draft, setDraft] = React.useState<AsrProviderProfile | null>(
-    selected ? clone(selected) : null,
-  );
-  // R8-2:同 TTS 面板——防抖自动保存走共享三件套 hook,重对齐仅随 selectedId。
-  const autosave = useAutosaveDraft(
-    async () => {
-      if (!draft) return;
-      await saveProvider(draft);
-    },
-    { onSaveError: (error) => toast.error((error as Error).message) },
-  );
-
-  // providersRef:重对齐只在切换条目(selectedId)时重载表单。providers 是 settings 派生,
-  // 不能作依赖——每次 autosave → onSettings 回环都会重触发并冲掉在飞键击(R8-2 病根,
-  // 同 McpServerEditor 的 serversRef 说明)。
-  const providersRef = React.useRef(providers);
-  providersRef.current = providers;
-  React.useEffect(() => {
-    const next = providersRef.current.find((provider) => provider.id === selectedId) ?? providersRef.current[0];
-    setDraft(next ? clone(next) : null);
-    autosave.reset();
-  }, [selectedId]);
-
-  const saveProvider = React.useCallback(
-    async (provider: AsrProviderProfile) => {
-      const result = await api.post<{ provider: AsrProviderProfile }>(
-        "settings/asr-provider/detail",
-        provider,
-      );
-      const exists = providers.some((item) => item.id === result.provider.id);
-      const asrProviders = exists
-        ? providers.map((item) => (item.id === result.provider.id ? result.provider : item))
-        : [result.provider, ...providers];
-      onSettings({
-        ...settings,
-        asrProviders,
-        selectedASRProviderId: settings.selectedASRProviderId ?? result.provider.id,
-      });
-      setSelectedId(result.provider.id);
-    },
-    [onSettings, providers, settings],
-  );
-
-  const patchDraft = React.useCallback(
-    (patch: Partial<AsrProviderProfile>) => {
-      autosave.markDirty();
-      setDraft((current) => (current ? { ...current, ...patch } : current));
-    },
-    [autosave],
-  );
-
-  const addProvider = React.useCallback(
-    async (type: AsrProviderType) => {
-      const provider = createAsrProvider(type);
-      await saveProvider(provider);
-    },
-    [saveProvider],
-  );
-
-  const reorderProviders = React.useCallback(
-    (from: number, to: number) => {
-      const asrProviders = moveItem(providers, from, to);
-      onSettings({ ...settings, asrProviders });
-      void api
-        .post("settings/asr-provider/reorder", { ids: asrProviders.map((item) => item.id) })
-        .catch((error: Error) => toast.error(error.message));
-    },
-    [onSettings, providers, settings],
-  );
-
-  const selectProvider = React.useCallback(
-    async (providerId: string) => {
-      setSelectedId(providerId);
-      await api.post("settings/asr-provider/select", { id: providerId });
-      onSettings({ ...settings, selectedASRProviderId: providerId });
-    },
-    [onSettings, settings],
-  );
-
-  // 复制语音识别服务:克隆配置(新 id、「原名 (N)」)。
-  const copyProviderById = React.useCallback(async (targetId: string) => {
-    const target = providers.find((provider) => provider.id === targetId);
-    if (!target) return;
-    const next: AsrProviderProfile = {
-      ...clone(target),
-      id: createId(),
-      name: copyItemName(String(target.name ?? "") || asrTypeLabel(target.type), new Set(providers.map((provider) => String(provider.name ?? "") || asrTypeLabel(provider.type)))),
-    };
-    await saveProvider(next);
-    toast.success(t("settings:speech.copied", { name: next.name }));
-  }, [providers, saveProvider, t]);
-
-  // 删除收口到列表行(右键/悬停「⋯」):按目标行 id 删,不再依赖右侧草稿。
-  const removeProviderById = React.useCallback(async (targetId: string) => {
-    const target = providers.find((provider) => provider.id === targetId);
-    if (!target) return;
-    // R8-1:破坏性删除必须确认(与供应商/助手/MCP 删除同规)
-    if (!(await confirmDialog({ title: t("settings:speech.asr_delete_confirm", { name: String(target.name ?? "") }), danger: true }))) return;
-    // 防复活:仅当删的是正在编辑的那条才 discard(丢脏编辑+等在飞保存,DELETE 不与迟到 POST 乱序,复审 F1)
-    const removingActive = draft?.id === targetId;
-    if (removingActive) await autosave.discard();
-    await api.delete(`settings/asr-provider/${encodeURIComponent(targetId)}`);
-    const asrProviders = providers.filter((provider) => provider.id !== targetId);
-    onSettings({
-      ...settings,
-      asrProviders,
-      selectedASRProviderId:
-        settings.selectedASRProviderId === targetId
-          ? (asrProviders[0]?.id ?? null)
-          : settings.selectedASRProviderId,
-    });
-    // 删的是当前编辑行:选中下一个;删的是别的行:选中保持不动。
-    if (removingActive) setSelectedId(asrProviders[0]?.id ?? "");
-  }, [draft?.id, onSettings, providers, settings, t, autosave]);
-
-  const [advancedOpen, setAdvancedOpen] = React.useState(false);
-  const fields = draft ? asrFields(draft.type) : [];
-  const patchFields = (patch: Draft) => patchDraft(patch as Partial<AsrProviderProfile>);
-
-  return (
-    <SettingsSplit
-      scroll
-      list={
-        <div className="space-y-1">
-          <SettingsListAddButton
-            label={t("settings:speech.add_asr")}
-            items={ASR_TYPES.map((type) => ({
-              key: type,
-              label: asrTypeLabel(type),
-              onSelect: () => void addProvider(type),
-            }))}
-          />
-          {providers.map((provider, index) => (
-            <SettingsListRow
-              key={provider.id}
-              id={provider.id}
-              index={index}
-              active={provider.id === selectedId}
-              onSelect={() => setSelectedId(provider.id)}
-              onMove={reorderProviders}
-              actions={[
-                copyRowAction(() => copyProviderById(provider.id)),
-                deleteRowAction(() => removeProviderById(provider.id)),
-              ]}
-            >
-              <ProviderListItem
-                name={provider.name}
-                typeLabel={asrTypeLabel(provider.type)}
-                current={provider.id === settings.selectedASRProviderId}
-              />
-            </SettingsListRow>
-          ))}
-          {providers.length === 0 ? (
-            <div className="p-6 text-center text-sm text-[var(--ds-text-secondary)]">{t("settings:speech.asr_empty")}</div>
-          ) : null}
-        </div>
-      }
-    >
-      {draft ? (
-        <div className="@container">
-          <SettingsStack>
-            <SettingsDetailHeader
-              title={draft.name}
-              titlePlaceholder={asrTypeLabel(draft.type)}
-              titleLabel={t("settings:speech.name")}
-              onTitleCommit={(name) => patchDraft({ name })}
-              description={t("settings:speech.asr_detail_desc", { type: asrTypeLabel(draft.type) })}
-              action={
-                <SetCurrentButton
-                  current={draft.id === settings.selectedASRProviderId}
-                  onSelect={() => void selectProvider(draft.id)}
-                />
-              }
-            />
-
-            <SettingsGroup fields>
-              <SpeechFields fields={fields} section="basic" draft={draft} onPatch={patchFields} />
-            </SettingsGroup>
-
-            {fields.some((field) => field.section === "advanced") ? (
-              <SettingsAdvancedSection
-                open={advancedOpen}
-                onOpenChange={setAdvancedOpen}
-                attention={hasCustomizedAdvanced(draft, fields, asrSpec(draft.type)?.template())}
-              >
-                <div className="space-y-5 pt-2">
-                  <SpeechFields fields={fields} section="advanced" draft={draft} onPatch={patchFields} />
-                </div>
-              </SettingsAdvancedSection>
-            ) : null}
-
-            <SettingsDetailFooter
-              status={<AutosaveStatusRow status={autosave.status} onRetry={() => void autosave.saveNow()} />}
-            />
-          </SettingsStack>
-        </div>
-      ) : (
-        <EmptyDetail text={t("settings:speech.select_asr")} />
-      )}
-    </SettingsSplit>
   );
 }

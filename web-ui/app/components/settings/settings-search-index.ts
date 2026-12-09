@@ -60,26 +60,20 @@ function literal(page: SettingsPageKey, label: string, options: RowOptions = {})
   return { ...locate(page), label, keywordsKey: keywordsKey(options.keywords), advanced: options.advanced };
 }
 
-/** 页面级条目的同义词(页键 → keywords 名)。 */
+/** 页面级条目的同义词(页键 → keywords 名)。内网专用版删除的页面(代理、MCP、技能、插件、
+ *  Web 服务、赞助)不再有页键,这里同步清掉,避免指向已不存在的页。 */
 const PAGE_KEYWORDS: Partial<Record<SettingsPageKey, string>> = {
   assistants: "assistants",
   "models/providers": "providers",
-  "network/search": "web_search",
-  "network/proxy": "proxy",
-  "extensions/mcp": "mcp",
-  "extensions/skills": "skills",
-  "extensions/plugins": "plugins",
+  network: "port",
   "extensions/injection": "injection",
   "extensions/quick": "quick",
   "personalization/appearance": "appearance",
   "personalization/shortcuts": "shortcuts",
-  "speech/tts": "tts",
-  "speech/asr": "asr",
+  speech: "tts",
   memory: "memory",
-  "data/backup": "backup",
-  "data/server": "web_service",
+  data: "backup",
   "stats/logs": "logs",
-  donate: "donate",
 };
 
 const PAGE_ENTRIES: readonly SettingsSearchEntry[] = SETTINGS_NAV.flatMap((item): SettingsSearchEntry[] => {
@@ -175,39 +169,13 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("models/scenes", "models.feature.ocr.title"),
   row("models/scenes", "models.feature.image.title"),
 
-  // 网络
-  row("network/search", "search.type"),
-  literal("network/search", "API Key", { keywords: "api_key" }),
-  row("network/search", "search.field.mode"),
-  row("network/search", "search.field.engines"),
-  row("network/search", "search.field.language"),
-  row("network/search", "search.field.username"),
-  row("network/search", "search.field.password"),
-  row("network/search", "search.field.search_script"),
-  row("network/search", "search.field.scrape_script"),
-  row("network/search", "search.request_url", ADV),
-  row("network/search", "search.depth", ADV),
-  row("network/search", "search.result_count", ADV),
-  row("network/proxy", "proxy.http_title"),
-  row("network/proxy", "proxy.mode", { keywords: "proxy" }),
-  row("network/proxy", "proxy.current"),
-  row("network/proxy", "proxy.address"),
-  row("network/proxy", "proxy.bypass_rules", { keywords: "bypass" }),
-  row("network/proxy", "proxy.test"),
-  row("network/port", "proxy.port_title", { keywords: "port" }),
-  row("network/port", "proxy.port_number"),
-  row("network/port", "proxy.ua_title", { keywords: "user_agent" }),
-  row("network/port", "proxy.ua_label"),
+  // 网络(内网专用版只剩「端口与请求」一页;代理页已删,出站恒为直连)
+  row("network", "proxy.port_title", { keywords: "port" }),
+  row("network", "proxy.port_number"),
+  row("network", "proxy.ua_title", { keywords: "user_agent" }),
+  row("network", "proxy.ua_label"),
 
-  // 拓展
-  row("extensions/mcp", "mcp.connection_title"),
-  row("extensions/mcp", "mcp.transport"),
-  row("extensions/mcp", "mcp.server.url"),
-  row("extensions/mcp", "mcp.oauth.title"),
-  row("extensions/mcp", "mcp.server.tools_title"),
-  row("extensions/mcp", "mcp.server.headers", ADV),
-  literal("extensions/skills", "SKILL.md"),
-  row("extensions/skills", "mcp.file_list", ADV),
+  // 拓展(只剩提示词注入与快捷短语;MCP / 技能 / 插件三类已随类别表删除)
   row("extensions/injection", "mcp.tab.mode", { tab: MODE_TAB }),
   row("extensions/injection", "mcp.tab.lorebook", { keywords: "lorebook", tab: LOREBOOK_TAB }),
   row("extensions/injection", "mcp.position", { tab: MODE_TAB }),
@@ -231,11 +199,11 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("personalization/shortcuts", "hotkeys.actions.openImageGeneration"),
   row("personalization/shortcuts", "hotkeys.actions.zoomInOut"),
 
-  // 语音
-  row("speech/tts", "speech.read_filter_title"),
-  row("speech/tts", "speech.only_read_quoted"),
-  row("speech/tts", "speech.skip_brackets"),
-  row("speech/tts", "speech.test", { keywords: "tts_test" }),
+  // 语音(只剩文字转语音;语音识别页已删)
+  row("speech", "speech.read_filter_title"),
+  row("speech", "speech.only_read_quoted"),
+  row("speech", "speech.skip_brackets"),
+  row("speech", "speech.test", { keywords: "tts_test" }),
 
   // 记忆
   row("memory", "memory.write_strategy_title"),
@@ -244,23 +212,10 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("memory", "memory.global_enable"),
   row("memory", "memory.assistant_title"),
 
-  // 数据管理
-  row("data/backup", "data.backup_title"),
-  row("data/backup", "data.export_backup"),
-  row("data/backup", "data.import_backup", { keywords: "import_backup" }),
-  row("data/backup", "data.webdav_title", { keywords: "webdav" }),
-  row("data/backup", "data.server_url"),
-  row("data/backup", "data.backup_path"),
-  row("data/backup", "data.username"),
-  row("data/backup", "data.password"),
-  row("data/backup", "data.s3_title", { keywords: "s3" }),
-  row("data/backup", "data.endpoint_label"),
-  row("data/backup", "data.s3.region"),
-  row("data/backup", "data.s3.bucket"),
-  row("data/backup", "data.s3.access_key_id"),
-  row("data/backup", "data.s3.secret_access_key"),
-  row("data/backup", "data.s3.path_style"),
-  row("data/server", "data.web_password_title", { keywords: "web_password" }),
+  // 数据管理(只剩本地备份与恢复;WebDAV / S3 / Web 服务三块已删)
+  row("data", "data.backup_title"),
+  row("data", "data.export_backup"),
+  row("data", "data.import_backup", { keywords: "import_backup" }),
 
   // 统计日志 / 关于
   row("stats/usage", "stats.heatmap"),
@@ -269,7 +224,6 @@ const ROW_ENTRIES: readonly SettingsSearchEntry[] = [
   row("stats/usage", "stats.provider_requests"),
   row("stats/logs", "logs.clear"),
   row("about", "about.version"),
-  row("about", "about.check_update", { keywords: "update" }),
 ];
 
 export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [...PAGE_ENTRIES, ...ROW_ENTRIES];

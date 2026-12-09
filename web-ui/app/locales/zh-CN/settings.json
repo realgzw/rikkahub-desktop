@@ -16,7 +16,7 @@
     "back": "返回",
     "close": "关闭设置",
     "dialog_title": "设置",
-    "meta_title": "RikkaHub 设置"
+    "meta_title": "内网专用AI工具 设置"
   },
   "nav_search": {
     "placeholder": "搜索设置",
@@ -165,10 +165,7 @@
   "about": {
     "version": "版本",
     "system": "系统",
-    "website": "官网",
-    "check_update": "检查更新",
-    "check_failed": "检查更新失败",
-    "license": "许可证"
+    "intro": "内网环境使用的 AI 助手，可用于数据分析、文档审核、资料整理等工作。对话内容与上传文件均在内网处理，不经过外部服务。"
   },
   "common": {
     "save_failed": "保存失败",
@@ -1307,7 +1304,7 @@
     "group_system": "系统",
     "add_custom": "添加自定义字体",
     "manage": "管理字体",
-    "preview_sample": "RikkaHub 字体预览：你好，Hello 123",
+    "preview_sample": "内网专用AI工具 字体预览：你好，Hello 123",
     "manage_desc": "上传自定义字体文件（ttf / otf / woff / woff2），或删除已上传的字体。系统字体与应用自带字体不可在此修改。",
     "deleted": "已删除",
     "delete_failed": "删除失败",
@@ -1319,7 +1316,7 @@
     "tag_mixed": "混排",
     "preview_en_text": "The quick brown fox jumps 0123456789",
     "preview_cjk_text": "山映斜阳天接水，芳草无情，更在斜阳外。",
-    "preview_mixed_text": "Hello 你好，这是 RikkaHub 2026 年的测试 Test 测试。"
+    "preview_mixed_text": "Hello 你好，这是 内网专用AI工具 2026 年的测试 Test 测试。"
   },
   "extension_select": {
     "empty": {

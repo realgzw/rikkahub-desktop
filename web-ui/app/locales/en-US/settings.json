@@ -16,7 +16,7 @@
     "back": "Back",
     "close": "Close settings",
     "dialog_title": "Settings",
-    "meta_title": "RikkaHub Settings"
+    "meta_title": "内网专用AI工具 Settings"
   },
   "nav_search": {
     "placeholder": "Search settings",
@@ -165,10 +165,7 @@
   "about": {
     "version": "Version",
     "system": "System",
-    "website": "Website",
-    "check_update": "Check for updates",
-    "check_failed": "Failed to check for updates",
-    "license": "License"
+    "intro": "An AI assistant for intranet environments, for data analysis, document review, and material organization. Conversations and uploaded files are processed entirely on the intranet — no external services involved."
   },
   "common": {
     "save_failed": "Save failed",
@@ -1307,7 +1304,7 @@
     "group_system": "System",
     "add_custom": "Add custom font",
     "manage": "Manage fonts",
-    "preview_sample": "RikkaHub font preview: 你好, Hello 123",
+    "preview_sample": "内网专用AI工具 font preview: 你好, Hello 123",
     "manage_desc": "Upload custom font files (ttf / otf / woff / woff2), or delete uploaded ones. System and bundled fonts cannot be changed here.",
     "deleted": "Deleted",
     "delete_failed": "Delete failed",
@@ -1319,7 +1316,7 @@
     "tag_mixed": "Mixed",
     "preview_en_text": "The quick brown fox jumps 0123456789",
     "preview_cjk_text": "山映斜阳天接水，芳草无情，更在斜阳外。",
-    "preview_mixed_text": "Hello 你好, RikkaHub 2026 mixed-script Test 测试."
+    "preview_mixed_text": "Hello 你好, 内网专用AI工具 2026 mixed-script Test 测试."
   },
   "extension_select": {
     "empty": {

@@ -301,17 +301,22 @@ fn wait_for_sidecar_startup(
     }
 }
 
+/// 用户可见的品牌名。窗口标题在 tauri.conf.json 的 productName 里，本常量管代码内弹出的
+/// 文案（托盘右键菜单、悬停提示、启动失败弹窗）——这些不读配置，改品牌时必须同步这里。
+const APP_NAME: &str = "内网专用AI工具";
+
 /// R1-4：启动失败文案分诊。优先展示 sidecar 退出前打出的 `RIKKAHUB_FATAL:<code>:<message>`
 /// 标记（端口耗尽/数据目录被另一实例锁定/迁移失败各有真实原因，服务端给的已是用户可读
 /// 中文）；没有标记才回通用文案——绝不再无条件断言"端口被占用"（那会误导用户反复改
 /// 端口陷入无解循环，而真实原因可能是实例锁）。
 fn startup_failure_message(fatal_message: &Mutex<Option<String>>) -> String {
     if let Some(message) = fatal_message.lock().unwrap().clone() {
-        return format!("Rikkahub 启动失败：\n\n{message}");
+        return format!("{APP_NAME} 启动失败：\n\n{message}");
     }
-    "Rikkahub 启动失败：后端进程意外退出。\n\n\
-     请重启尝试，诊断信息见应用安装目录下 pc-data/logs/server.log。"
-        .to_string()
+    format!(
+        "{APP_NAME} 启动失败：后端进程意外退出。\n\n\
+         请重启尝试，诊断信息见应用安装目录下 pc-data/logs/server.log。"
+    )
 }
 
 type FatalMessage = Arc<Mutex<Option<String>>>;
@@ -530,6 +535,9 @@ struct TrayStrings {
 /// Build the tray label set from the system locale. We only need to distinguish
 /// Chinese vs. everything-else (the app's two UI locales); rebuilding the tray
 /// on the fly when the user switches languages isn't worth it for two items.
+///
+/// 品牌名跟着 `APP_NAME` 走：托盘右键菜单与悬停提示是 Linux/Windows 上唯一会
+/// "泄漏"上游名字的地方，改品牌时必须一起改，否则标题是对的中文、菜单里还是 Rikkahub。
 fn tray_strings() -> TrayStrings {
     let is_zh = sys_locale::get_locale()
         .map(|l| l.starts_with("zh"))
@@ -537,14 +545,14 @@ fn tray_strings() -> TrayStrings {
     if is_zh {
         TrayStrings {
             show: "显示主窗口",
-            quit: "退出 Rikkahub",
-            tooltip: "Rikkahub",
+            quit: "退出内网专用AI工具",
+            tooltip: APP_NAME,
         }
     } else {
         TrayStrings {
             show: "Show window",
-            quit: "Quit Rikkahub",
-            tooltip: "Rikkahub",
+            quit: "Quit Intranet AI Tool",
+            tooltip: "Intranet AI Tool",
         }
     }
 }
@@ -704,7 +712,7 @@ fn show_startup_error(app: &AppHandle, message: &str) {
     app.dialog()
         .message(message)
         .kind(MessageDialogKind::Error)
-        .title("Rikkahub 启动失败")
+        .title(format!("{APP_NAME} 启动失败"))
         .blocking_show();
 }
 
@@ -781,7 +789,7 @@ pub fn run() {
                     (port_rx, dead, fatal)
                 }
                 Err(err) => {
-                    show_startup_error(&handle, &format!("Rikkahub 后端启动失败：\n\n{err}"));
+                    show_startup_error(&handle, &format!("{APP_NAME} 后端启动失败：\n\n{err}"));
                     handle.exit(1);
                     return Ok(());
                 }

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Rikkahub",
+  "productName": "内网专用AI工具",
   "version": "2.0.0-preview-v6",
   "identifier": "com.rikkahub.pc",
   "build": {
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "visible": false,
-        "title": "RikkaHub",
+        "title": "内网专用AI工具",
         "url": "splash.html",
         "width": 1280,
         "height": 840,
@@ -42,8 +42,8 @@
     "homepage": "https://github.com/yuh-G/rikkahub-desktop",
     "category": "Productivity",
     "copyright": "© 2026 yuh-G. Based on RikkaHub by @re-ovo.",
-    "shortDescription": "Native Windows LLM chat client.",
-    "longDescription": "Rikkahub is a native Windows LLM chat client that supports multiple AI providers (OpenAI, Anthropic, Google), MCP tools, web search across 17 services, image generation, and local model support via Ollama / LM Studio.",
+    "shortDescription": "Internal self-hosted AI assistant.",
+    "longDescription": "内网专用 AI 工具：连接单位内部模型服务，支持 PDF/Word/Excel 文档解析、工作区文件操作与上下文自动压缩。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -58,8 +58,7 @@
     "externalBin": ["binaries/rikkahub-server"],
     "windows": {
       "webviewInstallMode": {
-        "type": "embedBootstrapper",
-        "silent": true
+        "type": "skip"
       },
       "nsis": {
         "displayLanguageSelector": false,

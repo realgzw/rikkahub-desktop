@@ -12,7 +12,6 @@ import {
   ChartNoAxesColumn,
   Database,
   Globe,
-  Heart,
   Info,
   Mic,
   Palette,
@@ -61,11 +60,8 @@ export const SETTINGS_NAV = [
     id: "network",
     labelKey: "settings:nav.network",
     icon: Globe,
-    children: [
-      { id: "search", labelKey: "settings:subnav.network.search" },
-      { id: "proxy", labelKey: "settings:subnav.network.proxy" },
-      { id: "port", labelKey: "settings:subnav.network.port" },
-    ],
+    // 内网专用:搜索引擎(上游 19 家都要访问公网)与代理两页已删——内网机器出不去,代理也无意义,
+    // 出站一律直连(见 state-load 的 applyInternalEntryOnly)。只剩「端口与请求」一页,故不挂二级。
   },
   {
     id: "extensions",
@@ -87,20 +83,15 @@ export const SETTINGS_NAV = [
     id: "speech",
     labelKey: "settings:nav.speech",
     icon: Mic,
-    children: [
-      { id: "tts", labelKey: "settings:subnav.speech.tts" },
-      { id: "asr", labelKey: "settings:subnav.speech.asr" },
-    ],
+    // 内网专用:语音识别已删(识别服务都要连外部 API)。只剩文字转语音,故不挂二级。
   },
   { id: "memory", labelKey: "settings:nav.memory", icon: Brain },
   {
     id: "data",
     labelKey: "settings:nav.data",
     icon: Database,
-    children: [
-      { id: "backup", labelKey: "settings:subnav.data.backup" },
-      { id: "server", labelKey: "settings:subnav.data.server" },
-    ],
+    // 内网专用:WebDAV / S3 远端备份与「Web 服务(访问密码)」两页已删,只留本地备份与恢复,
+    // 故不挂二级。服务本就只绑回环,不再需要对外暴露的密码入口。
   },
   {
     id: "stats",
@@ -111,7 +102,6 @@ export const SETTINGS_NAV = [
       { id: "logs", labelKey: "settings:subnav.stats.logs" },
     ],
   },
-  { id: "donate", labelKey: "settings:nav.donate", icon: Heart },
   { id: "about", labelKey: "settings:nav.about", icon: Info },
 ] as const satisfies readonly SettingsNavItem[];
 
@@ -175,15 +165,15 @@ export function settingsPageKey(section: SettingsTabId, sub: string | null): Set
  */
 const LEGACY_SECTIONS: Record<string, SettingsLocation> = {
   providers: { section: "models", sub: "providers" },
-  search: { section: "network", sub: "search" },
-  proxy: { section: "network", sub: "proxy" },
+  // 「网络」已拍平成单页(代理页删除),老链接一律落到该页,sub 置 null 交给默认。
+  search: { section: "network", sub: null },
+  proxy: { section: "network", sub: null },
   logs: { section: "stats", sub: "logs" },
 };
 
-/** 旧 `mcp` 分区靠 tab 参数选编辑器;拆页后 tab 决定落到哪个二级(模式注入/世界书同在提示词注入页)。 */
+/** 旧 `mcp` 分区靠 tab 参数选编辑器;拆页后 tab 决定落到哪个二级(模式注入/世界书同在提示词注入页)。
+ *  内网专用版删掉 MCP / 技能两页后,这两个 tab 落到默认二级(第一个),不再单独映射。 */
 const LEGACY_MCP_TABS: Record<string, string> = {
-  mcp: "mcp",
-  skills: "skills",
   quick: "quick",
   mode: "injection",
   lorebook: "injection",

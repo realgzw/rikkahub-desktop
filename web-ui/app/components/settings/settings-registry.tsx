@@ -7,22 +7,17 @@ import * as React from "react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
-import { AboutSection, DonateSection } from "~/components/settings/about";
+import { AboutSection } from "~/components/settings/about";
 import { AssistantsSection } from "~/components/settings/assistants";
 import { BackupSection } from "~/components/settings/data/backup";
-import { WebServiceSection } from "~/components/settings/data/web-service";
 import { DefaultModelsSection } from "~/components/settings/default-models";
-import { McpSection } from "~/components/settings/extensions/mcp";
-import { PluginsSection } from "~/components/settings/extensions/plugins";
 import { PromptInjectionSection } from "~/components/settings/extensions/injection";
 import { QuickMessagesSection } from "~/components/settings/extensions/quick-messages";
-import { SkillsSection } from "~/components/settings/extensions/skills";
 import { AppSection, AppearanceSection, ProfileSection, ShortcutsSection } from "~/components/settings/general";
 import { LogsSection, type RequestLog } from "~/components/settings/logs";
-import { PortRequestSection, ProxySection } from "~/components/settings/proxy";
+import { PortRequestSection } from "~/components/settings/proxy";
 import { ProvidersSection } from "~/components/settings/providers";
-import { SearchSection } from "~/components/settings/search";
-import { AsrSection, TtsSection } from "~/components/settings/speech";
+import { TtsSection } from "~/components/settings/speech";
 import { StatsSection, type StatsPayload } from "~/components/settings/stats";
 import { MemorySection } from "~/components/memory/memory-section";
 import api from "~/services/api";
@@ -73,9 +68,6 @@ function LogsSectionHost() {
 }
 
 /** 无入参的页:闭包吞掉 props,函数体不进 jsx 泄漏 unused 符号。 */
-function DonateSectionHost() {
-  return <DonateSection />;
-}
 function AboutSectionHost() {
   return <AboutSection />;
 }
@@ -86,24 +78,16 @@ export const SETTINGS_PAGES: Record<SettingsPageKey, React.ComponentType<Setting
   assistants: AssistantsSection,
   "models/providers": ProvidersSection,
   "models/scenes": DefaultModelsSection,
-  "network/search": SearchSection,
-  "network/proxy": ProxySection,
-  "network/port": PortRequestSection,
-  "extensions/mcp": McpSection,
-  "extensions/skills": SkillsSection,
-  "extensions/plugins": PluginsSection,
+  network: PortRequestSection,
   "extensions/injection": PromptInjectionSection,
   "extensions/quick": QuickMessagesSection,
   "personalization/appearance": AppearanceSection,
   "personalization/shortcuts": ShortcutsSection,
-  "speech/tts": TtsSection,
-  "speech/asr": AsrSection,
+  speech: TtsSection,
   memory: MemorySection,
-  "data/backup": BackupSection,
-  "data/server": WebServiceSection,
+  data: BackupSection,
   "stats/usage": StatsSectionHost,
   "stats/logs": LogsSectionHost,
-  donate: DonateSectionHost,
   about: AboutSectionHost,
 };
 
@@ -112,16 +96,11 @@ export const SETTINGS_PAGES: Record<SettingsPageKey, React.ComponentType<Setting
  * (两套外壳:模态与窄屏整页)据此把内容容器从「随内容增长」(min-h-full)切成「定高占满
  * 视口」(h-full)——栏内滚动的整条高度链从这里才闭环;不在此集合的页面维持整页滚动。
  * 判据:页面主区被 SettingsSplit(scroll) 独占。语音朗读页不是——它还有整页级的
- * 「朗读过滤」,两套滚轴会打架。插件页也在此:它是页内视图栈,吸顶工具栏要以定高的面板为滚动容器。
+ * 「朗读过滤」,两套滚轴会打架。插件页原也在此(页内视图栈),内网专用版删插件页后不再列。
  */
 export const SETTINGS_DOCKED_PAGES: ReadonlySet<SettingsPageKey> = new Set([
   "assistants",
   "models/providers",
-  "network/search",
-  "extensions/mcp",
-  "extensions/skills",
-  "extensions/plugins",
   "extensions/injection",
   "extensions/quick",
-  "speech/asr",
 ]);

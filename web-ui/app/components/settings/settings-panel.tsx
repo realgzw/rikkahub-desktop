@@ -5,7 +5,6 @@ import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { ProxyNavDot } from "~/components/settings/proxy";
 import {
   SETTINGS_NAV,
   settingsNavItem,
@@ -54,8 +53,6 @@ export function SettingsNavList({
               )}
             />
             <span className="min-w-0 truncate">{t(item.labelKey)}</span>
-            {/* 专题10-⑥:代理运行态小绿点——打开设置任意页即可看到,不必点进代理页 */}
-            {item.id === "network" && <ProxyNavDot />}
           </button>
         );
       })}

@@ -1,8 +1,8 @@
 {
   "conversations": {
     "meta": {
-      "title": "RikkaHub Web",
-      "description": "RikkaHub 网页客户端"
+      "title": "内网专用AI工具 Web",
+      "description": "内网专用AI工具 网页客户端"
     },
     "preview": {
       "empty_message": "空消息",

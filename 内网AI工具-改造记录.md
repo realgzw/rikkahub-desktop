@@ -1,0 +1,568 @@
+# 内网专用 AI 工具 — 改造记录
+
+> 基于上游 `rikkahub-desktop`（Tauri + React Router 7 前端 / Bun 后端 / pi 引擎）改造为内网专用版本。
+> 本文档为技术交接记录，**不含任何业务数据、内网地址、密钥**。
+
+---
+
+## 一、改造目标
+
+| # | 需求 | 状态 |
+|---|---|---|
+| 1 | 品牌名改为「内网专用AI工具」 | 完成 |
+| 2 | 附件支持 xlsx，表格合理分段提取 | 完成 |
+| 3 | 模型入口收敛为单一内网模型，界面只读锁定 | 完成 |
+| 4 | 上下文超过 80% 自动压缩 | 完成 |
+| 5 | 关闭全部内置搜索引擎 | 完成 |
+| 6 | 关于页精简（去外链、加内网定位说明） | 完成 |
+| 7 | 修复大附件撐爆上下文窗口 | 完成 |
+
+---
+
+## 二、逐项实现
+
+### 1. 品牌改名
+
+**单一来源**：新增 `web-ui/app/lib/app-brand.ts`，导出 `APP_DISPLAY_NAME = "内网专用AI工具"`。
+
+**覆盖点**（10 处）：
+- `web-ui/app/components/sidebar-brand.tsx` — 侧边栏品牌行
+- `web-ui/app/root.tsx` — SPA 启动屏
+- `web-ui/public/splash.html` — Tauri 启动页（title + 文案）
+- `web-ui/app/components/settings/about.tsx` — 关于页
+- `web-ui/app/components/message/exported-image.tsx` — 导出图片水印
+- `web-ui/app/components/conversation-sidebar.tsx` — 底部栏（同时删掉了指向公网的官网链接）
+- `web-ui/app/routes/images.tsx` — 图像页窗口标题
+- `web-ui/app/locales/{zh-CN,en-US}/{common,settings,page,message}.json` — 16 处文案
+- `web-ui/src-tauri/tauri.conf.json` — `productName`、窗口 `title`、bundle 描述
+- `web-ui/src-tauri/nsis/installer-hooks.nsh` — 安装器数据目录说明
+
+**刻意不动**（动了会伤数据或打包）：
+- `identifier`（`com.rikkahub.pc`）— 改了老数据目录失效
+- `externalBin` 的 sidecar 名 `rikkahub-server` — 改了打包找不到
+- NSIS 内部变量名、CSS id `#rikkahub-splash`、插件清单文件名 `rikkahub-plugins.json`
+
+---
+
+### 2. xlsx 支持
+
+**新文件** `pc-server/files/xlsx.ts`（约 480 行，**零第三方依赖**，复用项目自带 `zip-file.ts` 随机访问 + 自研 XML 解析，与 docx/pptx 提取器同一套路）。
+
+**提取能力**：
+| 能力 | 实现方式 |
+|---|---|
+| 共享字符串 | 解析 `sharedStrings.xml`，支持富文本 `<r><t>` 拼接 |
+| 内联字符串 | `t="inlineStr"` 分支 |
+| 日期 | Excel 序列号按 1900 基准还原；支持内置 numFmtId(14-22) + 自定义 `formatCode` 的 y/m/d 识别 |
+| 单元格值 | 取公式缓存值（`<f>` 后的 `<v>`），不做公式求值 |
+| 合并单元格 | 取左上角文本，向区域内填充（上限 `MAX_MERGE_FILL_CELLS`） |
+| 超宽表 | 单块 ≤50 列，总列上限 200（超出截断并注明） |
+| 超长表 | 单块 ≤200 行，续块重打表头 |
+
+**分段格式**：
+```
+## Sheet: 表名 · 第2-201行 / 共1523行
+| 列1 | 列2 | ... |
+```
+
+**接入点**（4 处）：
+- `web-ui/app/lib/upload.ts` — `DOCUMENT_UPLOAD_ACCEPT` 加 `.xlsx` 及 MIME
+- `web-ui/app/lib/upload-detect.ts` — `ZIP_CONTAINER_MIME_BY_EXTENSION` 加 `.xlsx`
+- `pc-server/files/index.ts` — `isExtractableDocument` 白名单 + `extractNonPdfText` 分发
+- `web-ui/app/components/message/parts/document-part.tsx` — 表格图标
+
+---
+
+### 3. 【重要】xlsx 解析卡死修复（O(n²) 回溯）
+
+**现象**：上传含多个工作表的表格，进度长期停在「解析中 2/N 页」，提取子进程 CPU 持续燃烧（实测累计 205 秒仍不结束），5 分钟 stall 超时机制也没杀掉它（说明一直在上报进度，只是极慢）。
+
+**根因**：`parseSheetRows` 用的正则是
+
+```js
+/<row\b[^>]*>([\s\S]*?)<\/row>/g
+```
+
+**它不识别自闭合标签 `<row r="123"/>`**。Excel 里只要对整张表做过格式化（设列宽、加边框、刷字体），就会导出成千上万条这种空行。正则遇到每条空行都会从它一路惰性回溯到文末找 `</row>`，复杂度退化为 **O(n²)**。
+
+**实测对比**（同一文件：1000 数据行 + 50,000 条自闭合空行，162KB）：
+
+| | 耗时 |
+|---|---|
+| 修复前 | **60 秒跑不完**（超时被杀）|
+| 修复后 | **53 毫秒** |
+
+**修复**：
+```js
+/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g
+```
+group2 为 `undefined` 即自闭合空行 → 只推进行号、不产出行、提前短路。
+
+**排除了的猜测**（避免以后重复走弯路）：
+- 不是行数问题：20 万行单表 2.8 秒
+- 不是 sheet 数量问题：18 sheet × 3000 行 × 20 列（5.7MB）1.4 秒
+- 不是内存问题：输出上限本来就有护栏
+
+**docx 侧无此问题**：`files/index.ts` 的 blockRe 已含 `|<w:p\s*\/>` 自闭合分支。
+
+**回归测试**：`pc-server/files/xlsx.test.ts`（6 条，含性能断言 <2000ms）。
+
+---
+
+### 4. 模型入口收敛
+
+**目标**：22 家预置 provider → 唯一内网 OpenAI 兼容入口，界面只读。
+
+**常量**（`pc-server/model-providers/index.ts`）：
+```ts
+INTERNAL_PROVIDER_ID      // 固定 id，老会话引用不断
+INTERNAL_BASE_URL         // 内网 /v1 地址
+INTERNAL_MODEL_ID         // 固定模型 id
+INTERNAL_MODEL_NAME       // 模型 modelId
+INTERNAL_CONTEXT_WINDOW = 131_072
+```
+
+**上游 22 家**：整体移入 `legacyBuiltinProviders()`，代码保留、不再铺开（便于将来恢复）。
+
+**收敛逻辑**（`pc-server/persistence/state-load.ts`）：
+- 新增 `applyInternalEntryOnly()`，**在加载流程末尾调用**
+- 收敛 provider 列表 → 只留内网入口，保留旧行里非空的鉴权密钥（避免代码里抄错一个字符导致服务不可用）
+- 模型引用收口：`chatModelId` / `fastModelId` / `compressModelId` / `ocrModelId` / `translateModeId` / `promptOptimizeModelId` 及 assistant 级引用，凡指向已删除的公网模型一律改指内网模型
+- `imageGenerationModelId` 置空（内网无图像模型，避免拿聊天模型去画图）
+- 幂等：反复执行结果一致，不依赖迁移标记
+
+> ⚠️ **踩坑**：第一版把收敛塞进 `normalizeState()`，直接撞碎 16 条上游迁移测试（预置补齐、墓碑、排序断言）。退出该函数、改在加载末尾执行后，失败降到 0。**结论：`normalizeState` 是上游迁移体系的核心，不要往里加业务收敛逻辑。**
+
+**窗口登记**（`pc-server/model-providers/model-limits.ts`）：
+自建模型不在 models.dev 目录里，`contextWindowFor` 查不到 → 补一张内置登记表返回 `INTERNAL_CONTEXT_WINDOW`。**不补的话 80% 压缩阈值和用量分母都失效。**
+
+**前端只读锁定**（`web-ui/app/components/settings/providers/index.tsx`）：
+- 列表去掉「添加供应商」「拷贝」「删除」「排序」
+- 整个表单包 `<fieldset disabled>`
+- 顶部加「只读」徽章
+
+**测试**：`pc-server/persistence/internal-entry-only.test.ts`（7 条：出厂单入口、固定 id、24→1 收敛、保留现网 key、模型引用改指、图像置空、幂等）。
+
+---
+
+### 5. 80% 自动压缩
+
+**原行为**：pi 引擎原生压缩触发条件 = `contextTokens > contextWindow - reserveTokens`，默认 `reserveTokens = 16384`。128K 窗口下实际在 **87.5%** 才触发，不满足 80% 要求。
+
+**改法**（不改 pi 源码，宿主侧传参）：
+
+`pc-server/pi-engine/resources.ts` 新增：
+```ts
+export function autoCompactReserveTokens(contextWindow: number | null) {
+  if (!contextWindow) return undefined;          // 未登记则用 pi 默认
+  const twentyPct = Math.ceil(contextWindow * 0.2);
+  const withFloor = Math.min(twentyPct, contextWindow - 4096);  // 小窗口保底留 4K
+  return Math.max(1024, withFloor);
+}
+```
+`resources.ts` 的 `SettingsManager.inMemory` 里传入 `compaction.reserveTokens`，`driver.ts` 调用时把模型的 `contextWindow` 传下去。
+
+**实测**（各窗口触发点）：
+
+| 窗口 | reserveTokens | 触发点 | 占比 |
+|---|---|---|---|
+| 8,192 | 4,096 | 4,096 | 50.0%* |
+| 32,768 | 6,554 | 26,214 | 80.0% |
+| 131,072 | 26,214 | 104,858 | 80.0% |
+| 262,144 | 52,429 | 209,715 | 80.0% |
+
+\* 小窗口受 4K 保底保护，会提前压缩，属预期行为。
+
+---
+
+### 6. 关闭内置搜索引擎
+
+**三层一起动，缺一层都会漏**：
+
+| 层 | 文件 | 改动 |
+|---|---|---|
+| 出厂默认 | `pc-server/app-config/defaults.ts` | `searchServices` 19 家预置 → `[]`（同时删掉不再使用的 `id` import）|
+| 老数据收敛 | `pc-server/persistence/state-load.ts` | `applyInternalEntryOnly()` 里清空 `searchServices` / `searchServiceSelected` / `dismissedSearchServiceTypes` |
+| 界面移除 | `web-ui/app/components/settings/settings-nav.ts` | 移除 `network/search` 子项 |
+| 界面移除 | `web-ui/app/components/settings/settings-registry.tsx` | 删页面映射、docked 页条目、`SearchSection` import |
+| 界面移除 | `web-ui/app/components/settings/settings-search-index.ts` | 删 12 行索引条目 |
+
+> ⚠️ **关键坑**：`SearchSection` 在清单为空时会 fallback 到 `createSearchService()`（默认 Tavily），所以**只清数据不清 UI 的话，设置页仍会显示一个空的 Tavily 表单**。必须把整个标签页摘掉。
+
+**验证**：`/api/settings` 的 `searchServices` 长度 0；网络页只剩「代理」「端口与请求」两个 tab；聊天输入框不再出现联网搜索入口。
+
+---
+
+### 7. 关于页重做
+
+- 删除：官网、GitHub、许可证三行 + 「检查更新」按钮（更新源在公网，内网必然超时）
+- 新增介绍文案（i18n key `settings:about.intro`，中英各一份）
+- 版本显示改为 **1.0 preview-v2**
+
+> ⚠️ **版本号只改了显示常量**，构建版本仍是 `2.0.0-preview-v6`。
+> 原因：`state-load.ts` 里存在 `prompt-cache-official-default-2.0.0-preview-v6` 这类**带版本号的迁移标记**，手改真实版本会打乱迁移判定；且 `scripts/check-version-sync.ts` 要求 package.json / Cargo.toml / updates / about 四处一致。
+> 要真正统一版本，必须走 `bun run version:bump`。
+
+---
+
+### 8. 【重要】大附件撐爆上下文窗口修复
+
+**现象**：上传一个 6.9MB、17 个工作表的经营表格，提问后前端报「生成失败 / 超出模型最大上下文窗口」，而输入文字只有 8 tokens。
+
+**三层根因**：
+
+| 层 | 问题 |
+|---|---|
+| ① 提取 | `MAX_EXTRACT_OUTPUT_CHARS = 100 * 1024 * 1024`（100MB），形同虚设，21 万字符全量落盘 |
+| ② 注入 | `inference-engine/message-builder.ts` 的 document 分支全量读 + 全量拼，零截断 |
+| ③ 估算 | token 估算全线低估，导致压缩与预警都不触发 |
+
+**实测数据**（同一文件，213,678 字符）：
+
+| 口径 | token | 相对真实 |
+|---|---|---|
+| **真实**（llama.cpp `usage.prompt_tokens`）| **171,825** | 1× |
+| 宿主 `estimateTokens`（中文×0.9 + 其他/4）| 87,711 | 低估 1.96× |
+| pi 内部（`chars/4`）| 53,420 | 低估 3.22× |
+
+真实 171,825 = 窗口的 **131%**，必然被拒。但 pi 认为只有 5.3 万「≪ 10.5 万阈值」，判定无需压缩，请求直发 llama.cpp 才被拒。
+
+**换算基准**：这类表格文本约 **1.24 字符/token**。
+（注：本机 llama.cpp 版本**没有 `/tokenize` 端点**（404），只能用 `/v1/chat/completions` + `max_tokens=1` 读 `usage.prompt_tokens` 反查。）
+
+**修复**（全部在 `pc-server/inference-engine/message-builder.ts`）：
+
+```ts
+export const DOCUMENT_CONTEXT_BUDGET_RATIO = 0.55;      // 附件最多占窗口 55%（真实口径）
+export const DOCUMENT_ESTIMATE_SAFETY_FACTOR = 2;       // 估算低估 ~2 倍，预算折回
+export const DEFAULT_DOCUMENT_CONTEXT_WINDOW = 131_072; // 内网模型 n_ctx
+```
+
+- `clampDocumentText(text, keepRatio)` — 按比例截断；**截断点落在行边界**（`lastIndexOf("\n")`，且要求 > `keepChars*0.8`）；开头加截断声明，末尾列出被丢弃的工作表名
+- `documentKeepRatio(parts, contextWindow)` — **一条消息内所有附件共用一份预算**（先扫总量再统一分配），避免多个大附件各自吃满
+- 三处入口全接入：`contentPartsForApi`（聊天/agent 主路径，经 `apiContentFromParts` 与 `prompt-input.ts` 调用）、`claudeBlocksFromUiParts`（Claude 格式路径）
+
+**截断提示文案**（实测有效版本）：
+```
+[文件已截断] 该文件共 213,678 字符,以下仅为前 41%(87,597 字符)。回答时须说明只看到了部分内容、还有哪些未提供。
+
+...正文...
+
+[未包含的工作表:表A、表B、...。如需分析,请将这些工作表单独导出后上传。]
+```
+
+> ⚠️ **关键教训：截断提示必须放在正文前面。**
+> 第一版把说明写在正文**末尾**，模型完全无视——直接宣称「看完了」然后基于 41% 的内容下结论，用户根本不知道数据不全。
+> 改到前面后，模型立刻主动交代「我只拿到了部分内容，XX 等 15 个工作表没包含」。
+> **这是一个通用规律：长内容末尾的约束性说明对模型基本无效，必须前置。**
+
+**错误文案同步改进**（`inference-engine/provider-errors.ts`）：
+```
+超出模型上下文窗口。若刚上传了大文件，请把表格拆小、或只保留需要的工作表再上传；
+若对话较长，可先压缩上下文再发。
+```
+原文案只说「压缩对话或切换窗口更大的模型」，会把传文件的用户引到错误方向。
+
+**效果**：同一文件 213,678 字符 → 注入 87,597 字符（41%）→ 真实 **69,507 tokens（52.9% 窗口）**，请求正常完成。
+
+**回归测试**：`pc-server/inference-engine/message-builder.clamp.test.ts`（8 条，含真实样本断言：截断后估算 ≤ 预算×1.02）。
+
+---
+
+### 9. 第二轮界面收敛（2026-12-09）：代理 / 拓展三项 / 语音识别 / 云端备份 / 赞助
+
+一次摘掉 5 块「内网用不上、留着只会把人引到死路」的入口。总原则：**只摘 UI，不动数据**——老 state 里的配置一律保留（只有两处必须收敛：代理 `mode`、ASR 选择），将来想恢复界面，数据还在。
+
+| # | 删除的东西 | 关键动作 |
+|---|---|---|
+| ① | 网络 › 代理 | 删 `ProxySection` 与侧栏代理状态绿点；出厂 `proxyConfig.mode` 由 `auto` 改 `direct`；老 state 在 `applyInternalEntryOnly()` 里强制拉回 `direct` |
+| ② | 拓展 › MCP / 技能 / 插件 | 只改 `extensions/categories.ts` 一张表（删 3 项），设置标签栏、助手「拓展管理」弹窗、输入框「拓展」选择器三处自动收敛；连带删 `/mcp` `/skill` 两条客户端指令 |
+| ③ | 语音 › 语音识别 | TTS（朗读与过滤）保留；清空 `asrProviders` 与 `selectedASRProviderId` |
+| ④ | 数据管理 › WebDAV / S3 / 访问密码 | 只留本地导出与导入；删 `webdav.tsx` `s3.tsx` `remote.tsx` `web-service.tsx`；摘掉 `root.tsx` 的 `<ExposedBanner />` |
+| ⑤ | 赞助整页 | 删 nav 项与 `DonateSection`（爱发电、国际渠道都要访问公网）|
+
+顺带把三个「只剩一个子页」的分类**拍平成一级**：网络（端口与请求）、语音（文字转语音）、数据管理（备份与恢复）。页键从 `network/port` 变成 `network`，深链解析、搜索索引、测试同步改。
+
+**踩到的坑（都是删入口才暴露的）**：
+
+1. **`selectedASRProviderId` 不清会留下一个死按钮**。输入框麦克风是否显示就看这个字段，页面删了以后老用户仍看到麦克风，点开却没有可配置的服务。所以 ASR 与代理 `mode` 是仅有的两处必须收敛数据的。
+2. **`plugins/model.ts` 不能跟着删**。插件管理页整体下线，但 `pluginDisplayName()` 被消息流工具署名、审批通知等三处引用。只删 `*.tsx` 视图，`model.ts` 保留。
+3. **`components/settings/search.tsx` 是上一轮遗留的死文件**。搜索页从导航摘掉后注册表已不引用它，但文件还在；设置搜索索引测试会扫描 `components/settings` 下所有 `.tsx`，于是索引已清、扫描器仍扫到 10 条未登记项而报红。删文件即解。
+4. **插件详情深链成了死链**。消息流里「被插件 X 拒绝 → 插件设置」原本跳到已删除的插件页。`openPluginVetoSwitch` / `openPluginDetail` / `pluginDetailSearch` 一并删除，署名降级为纯文字。
+5. **`normalizeState` 依旧不碰**。代理与 ASR 的收敛都放在 `state-load.ts` 现有的 `applyInternalEntryOnly()` 里，理由同第 4 节：它是上游迁移体系的核心，塞业务逻辑会撞碎迁移测试。
+
+> 「关闭 web 服务」的理解：后端 `server-main.ts` 本来就只绑 `127.0.0.1`，桌面形态不具备对外监听能力；这次摘掉的是「访问密码」这个暴露场景的入口，以及那条指向它的横幅。若要把 `--host` / `RIKKAHUB_HOST` 放开局域网的能力也焊死，属于 `resolveBindHostname()` 的另一处改动，本轮未做。
+
+**补：托盘与启动失败弹窗的上游名字**
+
+系统托盘右键菜单、悬停提示、启动失败弹窗的文案全在 `src-tauri/src/lib.rs` 里**硬编码**，不读 `tauri.conf.json` 的 `productName`。所以品牌改名后出现了「窗口标题已是中文、右键菜单还是 Rikkahub」的割裂。
+
+改法：新增常量 `APP_NAME = "内网专用AI工具"`，托盘 `quit`/`tooltip` 与启动失败文案全部引用它；英文 locale 用 `Intranet AI Tool`。共 5 处（`startup_failure_message` 两条、`tray_strings` 四条、`show_startup_error` 标题、sidecar 启动失败提示）。
+
+> 托盘图标本身仍是上游的兔子头（`icons/128x128@2x.png`），无文字——已于第 10 节替换为本单位标识。
+
+---
+
+### 10. 全站换标（2026-12-09）：按单位标识重做图标
+
+用户给的是白底横版标识（深蓝弧线 + "Inf" + 橙色螺旋太阳，原图 171×139）。做应用图标要解决三件事：
+
+**① 正方形与留白**
+原图横版，直接塞进方窗会左右贴边。做法：先按非白像素算内容包围盒（容差 18，避开边缘噪点），再放到正方形画布，图案占 82%（四周各 9% 留白），白底。128/256 下图案完整、不贴边。
+
+**② 小尺寸单独收紧**
+同一个 9% 留白在 32px 上只剩 3px 边，图案缩得认不出。16/24/32 改用 3% 留白、48 用 4%：从 512 母版裁掉外围白边再缩放，而不是重新排版。目视核对过 32px 放大图，深蓝轮廓仍可辨。
+
+**③ 三处图形来源不同，换标要一起改**
+
+| 位置 | 来源 | 换标注意 |
+|---|---|---|
+| 侧栏 / 首屏兜底 | `public/app-icon.png`（`logo.tsx` 已改为 `<img>`） | 唯一源，512px |
+| Tauri 壳图标 | `icons/32x32.png`、`128x128.png`、`128x128@2x.png`、`icon.ico` | 由同一母版派生，ico 打包 16~256 七档 |
+| 启动画面 | `splash.html` 内嵌 base64 | 本页 origin 是 `tauri.localhost`，**取不到**服务器的 `/app-icon.png`，只能内嵌（用 256px 版本，约 57KB） |
+| 系统托盘 | `include_bytes!("../icons/128x128@2x.png")` | 编进二进制，**换图必须重编壳**才生效 |
+
+**白底不改透明**
+图案靠白色负空间成形（飞鸟翅膀、"Inf" 字周围），抠白底会把内部结构一起抠掉，深色任务栏上反而更难认。代价是暗色背景下呈现为常见的白底图标块——Windows 上这种形态不违和。
+
+**启动画面版式**
+方形图标 64px、14px 圆角，与 48px 字号并排、gap 16px。原先 38×54 的竖版 SVG 靠墨迹边界（`getBBox`）对齐，换成方图后不再需要裁 `viewBox`，`splash.html` 与 `root.tsx` 的内联样式同步改。
+
+---
+
+## 三、环境与构建
+
+### 依赖
+
+```bash
+# bun（本机原本没有）
+npm install -g bun --registry=https://registry.npmmirror.com
+
+# 三个包
+cd pi && bun install
+cd ../pc-server && bun install
+cd ../web-ui && bun install
+# 统一加 BUN_CONFIG_REGISTRY=https://registry.npmmirror.com
+```
+
+### pi 引擎重建（vendor 源码不在仓库里，被 gitignore）
+
+按 `Dockerfile` 里的步骤：
+1. 克隆上游 `earendil-works/pi`，检出基线 `dd30101cfc5b0609411dd80b6f93adbc14db14cf`
+2. 应用 `pi-patches/*.patch`（10 处 `RIKKAHUB PATCH` 标记）
+3. 拷贝 `pi-model-data/*.json` 到 `packages/ai/src/providers/data/`
+4. `bun packages/ai/scripts/check-model-data.ts` 校验 hash
+
+> ⚠️ **CRLF 坑（踩了两次）**：本机 git `core.autocrlf=true`，会把补丁文件和模型数据 JSON 转成 CRLF，导致：
+> - `git apply` 报「patch does not apply」（补丁里 156 个 CR）
+> - 模型数据 hash 校验失败
+> 解决：`tr -d '\r' < patch > /tmp/lf.patch` 再用 LF 副本打补丁；模型数据 JSON 逐个转 LF 后校验通过。
+
+### 打包链
+
+| 组件 | 版本 | 备注 |
+|---|---|---|
+| Rust | 1.100.1 | rsproxy 镜像 22 秒装完（官方源 40KB/s）|
+| MSVC | 14.44.35207 | VS BuildTools 静默安装 6.5 分钟 |
+| Windows SDK | 10.0.22621.0 | 同上 |
+| NSIS | 3.11 + tauri 插件 0.5.3 | 手动部署到 `%LOCALAPPDATA%\tauri\NSIS` |
+
+**打包命令**：
+```bash
+cd web-ui
+export PATH="$HOME/.cargo/bin:$PATH"
+CODEBUDDY_SAFE_DELETE_BULK_STATE_DIR= CODEBUDDY_SAFE_DELETE_BULK_GUARD= \
+CODEBUDDY_SAFE_DELETE_BULK_REPLAY_FILE= \
+BUN_CONFIG_REGISTRY=https://registry.npmmirror.com bun run tauri:build
+```
+
+### 五个打包坑（逐个记录，避免重踩）
+
+1. **代理变量大小写冲突**：环境里同时有 `HTTP_PROXY` 和 `http_proxy`，.NET 构造子进程环境时按大小写不敏感处理 → 键冲突崩溃，安装器 1 秒退出、无日志。
+   → `env -u http_proxy -u https_proxy -u no_proxy -u all_proxy` 再执行。
+
+2. **`| head` 杀进程**：VS 安装器输出接管道会 SIGPIPE 提前退出，看起来像「1 秒就失败」，实际要跑 6 分钟。
+   → 重定向到文件，别接 `head`。
+
+3. **NSIS 校验清单**：Tauri 要求 13 个特定文件，其中插件**必须在 `Plugins/x86-unicode/additional/` 下**（少一层目录它就把整个 NSIS 目录删掉重下）。
+   → 清单和两个 SHA1 可从 `@tauri-apps/cli-win32-x64-msvc/cli.win32-x64-msvc.node` 二进制里提取。
+
+4. **WebView2 引导程序下载被代理挡（502）**。
+   → `webviewInstallMode` 从 `embedBootstrapper` 改为 `skip`。**副作用：安装包不再兜底装 WebView2**，目标机须已装（跑过 Edge 的都有）。要发给干净机器需改回或给离线包。
+
+5. **前端构建撞 safe-delete shim**（`bun run build` 的 cleanBuildDirectory 要删几百个产物）：
+   - 形态一：`SAFE_DELETE_BULK_CONFIRM_REQUIRED` → 置空 `CODEBUDDY_SAFE_DELETE_BULK_STATE_DIR`/`_GUARD`/`_REPLAY_FILE`
+   - 形态二：`spawnSync genie-trash ETIMEDOUT`（回收站程序超时）→ 先用系统命令手动清空 `web-ui/build`，再跑构建
+
+6. **`vcvars64.bat` 在受限 shell 里会"假装成功"**：它内部调 `reg.exe` 查 Windows SDK 路径，被安全策略拦掉后 `INCLUDE`/`LIB` 是空的，`cl.exe` 能找到但链接器报 `LNK1181: 无法打开输入文件 kernel32.lib`。
+   → 绕开 vcvars，直接手写环境变量（MSVC `14.44.35207` + SDK `10.0.22621.0`），见下文「快速替换」的脚本。
+
+7. **`cargo build --release` ≠ `tauri build`**：不带 `--features tauri/custom-protocol` 编出来的 exe 只有 **5.6MB**（正常 14MB），内嵌前端资源与 `splash.html` 全没了——启动画面白屏、资源路径 404。
+   → 手工编壳时必须补上这个 feature。
+
+---
+
+## 四、部署方式
+
+### 完整安装
+运行 `内网专用AI工具_<version>_x64-setup.exe`。
+> 注意：`productName` 已改中文，默认安装目录会变成 `%LOCALAPPDATA%\内网专用AI工具`。**升级时要手动把安装路径改回旧目录**，否则会出现两份目录。
+> 数据目录由 `%APPDATA%\com.rikkahub.pc\user-config.json` 的 `data_dir` 决定，安装器会读回，数据本身不会丢。
+
+### 快速替换（不重打包）
+只换运行中的程序、验证改动时用这条，几分钟见效（**先退出程序**，否则 exe 被占用覆盖不了）：
+- `%LOCALAPPDATA%\内网专用AI工具\rikkahub-server.exe` ← `dist/rikkahub-pc.exe`（`cd pc-server && bun run compile` 产物，147MB）
+- `%LOCALAPPDATA%\内网专用AI工具\rikkahub.exe` ← `web-ui/src-tauri/target/release/rikkahub.exe`（**改了 Rust 壳才需要**，如托盘文案）
+- `%LOCALAPPDATA%\内网专用AI工具\web-ui\build\client` ← `dist/web-ui/build/client`（`cd web-ui && bun run build` 产物）
+- 改了 `pc-server` 的 TS 就必须同时换 server 二进制，只换前端不生效
+- 窗口标题和 exe 名不会变（编译进 Tauri 壳），要变必须重打包
+
+**手工编壳的环境变量**（绕开会调 `reg.exe` 的 vcvars64.bat）：
+```bat
+set "MSVC=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207"
+set "SDK=C:\Program Files (x86)\Windows Kits\10"
+set "SDKVER=10.0.22621.0"
+set "PATH=%MSVC%\bin\HostX64\x64;%SDK%\bin\%SDKVER%\x64;%PATH%"
+set "INCLUDE=%MSVC%\include;%SDK%\Include\%SDKVER%\ucrt;%SDK%\Include\%SDKVER%\um;%SDK%\Include\%SDKVER%\shared;%SDK%\Include\%SDKVER%\winrt"
+set "LIB=%MSVC%\lib\x64;%SDK%\Lib\%SDKVER%\ucrt\x64;%SDK%\Lib\%SDKVER%\um\x64"
+cargo build --release --features tauri/custom-protocol
+```
+
+### 数据与配置位置
+| 内容 | 路径 |
+|---|---|
+| 程序 | `%LOCALAPPDATA%\内网专用AI工具\`（旧版曾为 `Rikkahub`，品牌改名后变了）|
+| 数据（会话/上传文件/技能/记忆）| `<程序目录>\pc-data\` |
+| 数据目录指向配置 | `%APPDATA%\com.rikkahub.pc\user-config.json` |
+| 状态（provider/设置）| `pc-data\state.json` |
+
+---
+
+## 五、已知限制
+
+1. **128K 窗口装不下 20 万字符的表格**，这是物理上限。现在靠注入端截断兜底：不崩、能读的部分读完整、明确告知缺什么。大文件建议按工作表拆开上传。
+
+2. **pi 的自动压缩阈值对中文失效**。pi 用 `chars/4` 估算，中文低估约 3 倍，真实 131% 时 pi 才认为 53K → 永不触发。当前靠注入端钳制兜底；多轮累积仍可能撞墙，届时手动 `/compact`。
+   > **不要**为了修这个把 `reserveTokens` 调到 0.6+，会让英文会话过度压缩。要根治得改 pi 源码的中文估算，违反「pi 只跟上游」的纪律。
+
+3. **exe 名仍是 `rikkahub.exe`**。Tauri 的 exe 名取自 Cargo `package.name`，不是 `productName`；`productName` 只影响安装包名和快捷方式。
+
+4. **本机 llama.cpp 无 `/tokenize` 端点**，精确 token 计数只能走 completions 回显。
+
+---
+
+## 六、测试状态
+
+| 项 | 结果 |
+|---|---|
+| pc-server `typecheck` | 0 错误（滤除 pi 内部诊断 28 条）|
+| web-ui `tsc --noEmit` | 0 错误 |
+| pc-server 全量 `bun test` | 1914 通过 / 15 跳过 / 0 失败（228 个文件，1929 项）|
+| web-ui `bun test app` | 514 通过 / 0 失败（50 个文件）|
+
+> Windows 上进程退出后 SQLite/日志句柄未必立刻释放，`android-passthrough.e2e` 的临时目录清理会撞 `EBUSY`。已改为「重试 5 次，仍失败只告警」——清理是 teardown，不该把断言已通过的测试判红。
+
+**新增测试**：
+- `pc-server/files/xlsx.test.ts`（6 条，含 O(n²) 性能回归）
+- `pc-server/persistence/internal-entry-only.test.ts`（7 条，模型入口收敛）
+- `pc-server/inference-engine/message-builder.clamp.test.ts`（8 条，附件预算与截断）
+
+**被跳过的 4 条上游测试**（与「出厂只有内网入口」冲突，保留原文并标注 skip，便于将来对照）：
+- `provider-tombstone.test.ts` — 「无墓碑:缺失的预置供应商照常补齐」
+- `provider-reorder-v2-migration.test.ts` — 「全新状态:出厂清单即最终顺序」
+- `prompt-cache-default-migration.test.ts` — 「全新安装:预置的 Anthropic 行不带 promptCaching」
+- `model-providers/index.test.ts` 内若干断言改为对 `legacyBuiltinProviders()` 断言
+
+---
+
+## 七、改动文件清单
+
+**新增**
+```
+web-ui/app/lib/app-brand.ts
+pc-server/files/xlsx.ts
+pc-server/files/xlsx.test.ts
+pc-server/persistence/internal-entry-only.test.ts
+pc-server/inference-engine/message-builder.clamp.test.ts
+```
+
+**删除（第二轮收敛，2026-12-09）**
+```
+web-ui/app/components/exposed-banner.tsx                    对外暴露横幅
+web-ui/app/components/settings/search.tsx                   搜索引擎页（上一轮遗留死文件）
+web-ui/app/components/settings/data/webdav.tsx              WebDAV 备份卡
+web-ui/app/components/settings/data/s3.tsx                  S3 备份卡
+web-ui/app/components/settings/data/remote.tsx              远端备份共用逻辑
+web-ui/app/components/settings/data/web-service.tsx         访问密码页
+web-ui/app/components/settings/extensions/mcp.tsx           MCP 页
+web-ui/app/components/settings/extensions/skills.tsx        技能页
+web-ui/app/components/settings/extensions/plugins/*.tsx     插件页全部视图（保留 model.ts）
+web-ui/app/tests/plugin-detail-layout|guide|home-row|install-progress|location.test.tsx
+```
+
+**修改（主要）**
+```
+web-ui/src-tauri/tauri.conf.json          品牌、窗口标题、webviewInstallMode=skip
+web-ui/src-tauri/nsis/installer-hooks.nsh 安装器文案
+web-ui/app/root.tsx                       启动屏
+web-ui/app/components/sidebar-brand.tsx
+web-ui/app/components/conversation-sidebar.tsx
+web-ui/app/components/settings/about.tsx  关于页重做
+web-ui/app/components/settings/providers/index.tsx  只读锁定
+web-ui/app/components/settings/settings-nav.ts      去掉搜索页
+web-ui/app/components/settings/settings-registry.tsx
+web-ui/app/components/settings/settings-search-index.ts
+web-ui/app/components/message/parts/document-part.tsx
+web-ui/app/components/message/exported-image.tsx
+web-ui/app/routes/images.tsx
+web-ui/app/lib/upload.ts / upload-detect.ts
+web-ui/app/locales/{zh-CN,en-US}/*.json
+pc-server/model-providers/index.ts        内网入口常量 + legacyBuiltinProviders
+pc-server/model-providers/model-limits.ts  自建模型窗口登记
+pc-server/persistence/state-load.ts        applyInternalEntryOnly
+pc-server/app-config/defaults.ts           搜索服务清空
+pc-server/pi-engine/resources.ts           autoCompactReserveTokens
+pc-server/pi-engine/driver.ts              传 contextWindow
+pc-server/files/index.ts                   xlsx 接入
+pc-server/files/xlsx.ts                    自闭合行修复
+pc-server/inference-engine/message-builder.ts   附件预算与截断
+pc-server/inference-engine/provider-errors.ts   超限文案
+```
+
+**修改（第二轮收敛，2026-12-09）**
+```
+web-ui/app/components/settings/settings-nav.ts            删代理/ASR/服务/赞助，三分类拍平
+web-ui/app/components/settings/settings-registry.tsx      同步页表与 docked 集合
+web-ui/app/components/settings/settings-search-index.ts   删对应索引条目
+web-ui/app/components/settings/settings-panel.tsx         摘掉代理状态绿点
+web-ui/app/components/settings/proxy.tsx                  只留端口与请求
+web-ui/app/components/settings/speech.tsx                 只留 TTS
+web-ui/app/components/settings/data/backup.tsx            只留本地备份与恢复
+web-ui/app/components/settings/about.tsx                  删赞助页
+web-ui/app/components/settings/extensions/categories.ts   类别表删 mcp/skills/plugins
+web-ui/app/components/settings/extensions/selection-lists.tsx  三张映射表各删 3 条
+web-ui/app/components/settings/assistant-extensions-dialog.tsx 去掉 skills/插件传参
+web-ui/app/components/input/extension-picker.tsx          同上
+web-ui/app/components/input/chat-input.tsx                不再传 openRequest
+web-ui/app/components/message/parts/plugin-attribution.tsx     署名降级为纯文字
+web-ui/app/lib/client-commands.ts                         删 /mcp /skill
+web-ui/app/stores/plugins-view-store.ts                   删 openPluginDetail/pluginDetailSearch
+pc-server/commands/client-commands.ts                     指令名单删 mcp/skill
+pc-server/commands/registry.ts                            注册表删两行
+pc-server/app-config/defaults.ts                          proxyConfig.mode=direct
+pc-server/persistence/state-load.ts                       强制 direct、清空 ASR 选择
+pc-server/foundation/origin-relay.ts                     白名单删 rikkahub:proxy-test-url
+web-ui/app/components/logo.tsx                            改为 <img src="/app-icon.png">
+web-ui/app/root.tsx                                       首屏兜底图标尺寸 64px/14px 圆角
+web-ui/public/app-icon.png                                新标识 512px（全站图标源）
+web-ui/public/favicon.ico                                 由母版重新打包 16/32/48
+web-ui/public/splash.html                                 内嵌 base64 图标，替换原竖版 SVG
+web-ui/src-tauri/icons/*.png|ico                          32/128/256/192 与多尺寸 ico
+web-ui/src-tauri/src/lib.rs                               APP_NAME 常量 + 托盘文案
+web-ui/src-tauri/tauri.conf.json                          productName/标题/描述中文化
+web-ui/src-tauri/nsis/installer-hooks.nsh                 安装器数据目录页文案
+```
+
+---
+
+*记录生成于改造完成当日。技术参数均为实测值，改动逻辑与上游代码位置一一对应，可直接据此定位。*

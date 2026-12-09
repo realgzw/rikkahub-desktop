@@ -17,7 +17,6 @@ import { EXTENSION_CATEGORIES, type ExtensionCategoryId } from "~/components/set
 import {
   SELECTION_COUNTS,
   SELECTION_LISTS,
-  useSkillSummaries,
 } from "~/components/settings/extensions/selection-lists";
 import { cn } from "~/lib/utils";
 import type { AssistantProfile, Settings } from "~/types";
@@ -38,7 +37,6 @@ export function AssistantExtensionsDialog({
 }) {
   const { t } = useTranslation();
   const [tab, setTab] = React.useState<ExtensionCategoryId>(EXTENSION_CATEGORIES[0].id);
-  const skills = useSkillSummaries(open);
   const selection = selectionOf(assistant);
   const List = SELECTION_LISTS[tab];
   return (
@@ -51,7 +49,7 @@ export function AssistantExtensionsDialog({
 
         <div role="tablist" className="flex border-b">
           {EXTENSION_CATEGORIES.map((item) => {
-            const count = SELECTION_COUNTS[item.id]({ settings, skills, selection });
+            const count = SELECTION_COUNTS[item.id]({ settings, selection });
             const active = tab === item.id;
             return (
               <button
@@ -80,7 +78,6 @@ export function AssistantExtensionsDialog({
           <div role="tabpanel" className="pr-3">
             <List
               settings={settings}
-              skills={skills}
               selection={selection}
               onChange={onChange}
               onNavigate={() => onOpenChange(false)}

@@ -42,36 +42,36 @@ describe("openSettingsDialog", () => {
   });
 
   test("深链缺 sub 时取该一级记忆的二级", () => {
-    setSettingsDialogSection("network");
-    setSettingsDialogSub("port");
+    setSettingsDialogSection("models");
+    setSettingsDialogSub("providers");
     setSettingsDialogSection("general");
-    openSettingsDialog("?section=network");
-    expect(currentSub()).toBe("port");
+    openSettingsDialog("?section=models");
+    expect(currentSub()).toBe("providers");
   });
 
-  test("旧 id 深链落到新位置", () => {
+  test("旧 id 深链落到新位置(代理页已删,网络拍平成单页)", () => {
     openSettingsDialog("?section=proxy");
     expect(useSettingsDialogStore.getState().section).toBe("network");
-    expect(currentSub()).toBe("proxy");
+    expect(currentSub()).toBeNull();
   });
 
   test("无参打开回到上次停留的一级与二级,并清掉旧深链参数", () => {
     openSettingsDialog("?section=models&sub=providers&providerId=p1");
-    setSettingsDialogSection("speech");
-    setSettingsDialogSub("asr");
+    setSettingsDialogSection("extensions");
+    setSettingsDialogSub("quick");
     closeSettingsDialog();
     openSettingsDialog();
     const state = useSettingsDialogStore.getState();
-    expect(state.section).toBe("speech");
-    expect(currentSub()).toBe("asr");
+    expect(state.section).toBe("extensions");
+    expect(currentSub()).toBe("quick");
     expect(state.search).toBe("");
   });
 
   test("非法 section 不污染当前位置", () => {
-    setSettingsDialogSection("data");
+    setSettingsDialogSection("stats");
     openSettingsDialog("?section=not-a-section");
-    expect(useSettingsDialogStore.getState().section).toBe("data");
-    expect(currentSub()).toBe("backup");
+    expect(useSettingsDialogStore.getState().section).toBe("stats");
+    expect(currentSub()).toBe("usage");
   });
 
   test("toggle 开合往返", () => {
@@ -104,10 +104,18 @@ describe("二级记忆", () => {
   });
 
   test("整页写入与模态共用记忆,并返回补全后的二级", () => {
-    expect(rememberSettingsLocation({ section: "speech", sub: "asr" })).toBe("asr");
-    expect(rememberSettingsLocation({ section: "data", sub: null })).toBe("backup");
-    setSettingsDialogSection("speech");
-    expect(currentSub()).toBe("asr");
+    expect(rememberSettingsLocation({ section: "models", sub: "scenes" })).toBe("scenes");
+    expect(rememberSettingsLocation({ section: "stats", sub: null })).toBe("usage");
+    setSettingsDialogSection("models");
+    expect(currentSub()).toBe("scenes");
+  });
+
+  test("拍平的一级(网络 / 语音 / 数据管理)恒无二级,写记忆也不生成", () => {
+    for (const section of ["network", "speech", "data"] as const) {
+      setSettingsDialogSection(section);
+      expect(currentSub()).toBeNull();
+      expect(rememberSettingsLocation({ section, sub: null })).toBeNull();
+    }
   });
 });
 

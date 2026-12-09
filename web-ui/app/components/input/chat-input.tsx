@@ -1069,7 +1069,6 @@ function ChatInputInner({
                 onChange={extensions.change}
                 ready={extensions.ready}
                 disabled={!canSwitchModel}
-                openRequest={pickerRequest}
               />
               <WorkspaceFilesButton />
               <WorkspacePermissionPicker />

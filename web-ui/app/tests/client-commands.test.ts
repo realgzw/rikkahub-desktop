@@ -27,7 +27,7 @@ describe("入口类执行器表", () => {
   test("每个执行器调对应按钮的处理函数", async () => {
     const { calls, executors, composer } = setup();
     for (const name of CLIENT_COMMAND_NAMES) await executors[name]("", composer);
-    expect(calls).toEqual(["new", "fork", "rename", "picker:model", "picker:thinking", "picker:mcp", "picker:skills", "settings"]);
+    expect(calls).toEqual(["new", "fork", "rename", "picker:model", "picker:thinking", "settings"]);
   });
 });
 

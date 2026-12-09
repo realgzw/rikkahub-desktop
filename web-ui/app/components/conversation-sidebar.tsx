@@ -79,6 +79,7 @@ import {
 import { ConversationSearchButton } from "~/components/conversation-search-button";
 import { CustomThemeDialog } from "~/components/custom-theme-dialog";
 import { getAssistantDisplayName } from "~/lib/display";
+import { APP_DISPLAY_NAME } from "~/lib/app-brand";
 import { cn } from "~/lib/utils";
 import { refreshSettingsStore } from "~/lib/settings-sync";
 import { clearWebAuthToken } from "~/services/api";
@@ -1339,15 +1340,14 @@ export const ConversationSidebar = React.memo(
 
             <ThemeModeToggle />
 
-            <a
-              href="https://rikkahub-desktop.pages.dev/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ml-auto truncate whitespace-nowrap text-xs font-normal text-foreground/80 hover:text-foreground transition-colors"
-              title="RikkaHub"
+            {/* 原来是指向官网 rikkahub-desktop.pages.dev 的外链。内网部署访问不到外网,
+                点了只会开一个超时页,还等于把内网用户往外网引——改成纯文本应用名。 */}
+            <span
+              className="ml-auto truncate whitespace-nowrap text-xs font-normal text-foreground/80"
+              title={APP_DISPLAY_NAME}
             >
-              RikkaHub
-            </a>
+              {APP_DISPLAY_NAME}
+            </span>
           </div>
 
         </SidebarFooter>

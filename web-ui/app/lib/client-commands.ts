@@ -6,8 +6,9 @@
 
 import type { ClientCommandName } from "@server/commands/client-commands";
 
-/** 输入框里能被指令打开的选择器:右下角的模型菜单(thinking = 顺带展开思考强度子菜单),左下角「拓展」的两个页签。 */
-export type ComposerPicker = "model" | "thinking" | "mcp" | "skills";
+/** 输入框里能被指令打开的选择器:右下角的模型菜单(thinking = 顺带展开思考强度子菜单)。
+ *  内网专用版删掉 MCP / 技能两页后,/mcp 与 /skill 指令一并下线,不再是选择器入口。 */
+export type ComposerPicker = "model" | "thinking";
 
 /** 打开选择器的请求:seq 每次递增,选择器见到新的 seq 才动(重挂载时不会被旧请求再打开一次)。 */
 export interface ComposerPickerRequest {
@@ -41,8 +42,6 @@ export function createClientCommandExecutors(deps: ClientCommandDeps): Record<Cl
     name: () => deps.renameConversation(),
     model: (_argument, composer) => composer.openPicker("model"),
     thinking: (_argument, composer) => composer.openPicker("thinking"),
-    mcp: (_argument, composer) => composer.openPicker("mcp"),
-    skill: (_argument, composer) => composer.openPicker("skills"),
     settings: () => deps.openSettings(),
   };
 }

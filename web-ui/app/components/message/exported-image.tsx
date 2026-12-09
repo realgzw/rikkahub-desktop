@@ -15,6 +15,7 @@ import {
 import Markdown from "~/components/markdown/markdown";
 import { workspaceToolExportLabel } from "~/components/message/parts/workspace-tool-part";
 import { workspaceToolKind } from "~/lib/workspace-tool-model";
+import { APP_DISPLAY_NAME } from "~/lib/app-brand";
 import { getModelDisplayName } from "~/lib/display";
 import { AIIcon } from "~/components/ui/ai-icon";
 import { UIAvatar } from "~/components/ui/ui-avatar";
@@ -248,12 +249,12 @@ export const ExportedImage = React.forwardRef<HTMLDivElement, ExportedImageProps
                 marginTop: 4,
               }}
             >
-              {new Date().toLocaleString()} · Rikkahub Desktop
+              {new Date().toLocaleString()} · {APP_DISPLAY_NAME}
             </div>
           </div>
           <img
             src={APP_ICON_SRC}
-            alt="Rikkahub Desktop"
+            alt={APP_DISPLAY_NAME}
             crossOrigin="anonymous"
             style={{ width: 48, height: 48, borderRadius: 12, objectFit: "cover" }}
           />

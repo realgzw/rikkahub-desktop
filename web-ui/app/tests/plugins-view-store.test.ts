@@ -1,4 +1,5 @@
-// plugins-view-store.test.ts — 插件页的视图栈(前进 / 返回 / 替换 / 深链)与离开时的复位范围。
+// plugins-view-store.test.ts — 插件页的视图栈(前进 / 返回 / 替换 / 详情跳转)与离开时的复位范围。
+// 内网专用:插件管理页下线后,拼设置深链的 openPluginDetail 已删除,这里不再测设置定位。
 import { beforeEach, describe, expect, test } from "bun:test";
 
 import {
@@ -7,9 +8,7 @@ import {
   cachePluginDetail,
   cachedPluginDetail,
   marketResultKey,
-  openPluginDetail,
   parsePluginDetailTab,
-  pluginDetailSearch,
   pluginViewKey,
   pushPluginView,
   rememberPluginScroll,
@@ -22,7 +21,6 @@ import {
   topPluginView,
   usePluginsViewStore,
 } from "~/stores/plugins-view-store";
-import { resolveSettingsLocation } from "~/components/settings/settings-nav";
 import { useSettingsDialogStore } from "~/stores/settings-dialog-store";
 import type { EnginePluginDetailDto } from "~/types/plugins";
 
@@ -93,7 +91,7 @@ describe("视图栈", () => {
   });
 });
 
-describe("深链", () => {
+describe("详情跳转与页签参数", () => {
   test("showPluginDetail 把栈设成首页 → 详情(只淡入);已经停在它的详情上不动", () => {
     pushPluginView({ kind: "market" });
     showPluginDetail("pi:a", "audit");
@@ -102,20 +100,6 @@ describe("深链", () => {
     const stack = state().stack;
     showPluginDetail("pi:a");
     expect(state().stack).toBe(stack);
-  });
-
-  test("openPluginDetail 同时把设置定位到插件页,查询串带插件 id 与页签", () => {
-    openPluginDetail("pi:@scope/name", "tools");
-    expect(kinds()).toEqual(["home", "detail"]);
-    const { open, search, section, subBySection } = useSettingsDialogStore.getState();
-    expect(open).toBe(true);
-    expect(search).toBe(pluginDetailSearch("pi:@scope/name", "tools"));
-    expect(section).toBe("extensions");
-    expect(subBySection.extensions).toBe("plugins");
-    expect(resolveSettingsLocation(search)).toEqual({ section: "extensions", sub: "plugins" });
-    const params = new URLSearchParams(search);
-    expect(params.get("plugin")).toBe("pi:@scope/name");
-    expect(params.get("tab")).toBe("tools");
   });
 
   test("页签参数只认三种", () => {

@@ -27,13 +27,6 @@ const NOT_SEARCHABLE: Record<string, string> = {
   "settings:mcp.lorebook.desc": "世界书本身的描述:用户内容字段,不是设置项",
   "settings:mcp.entries_count": "世界书条目列表的计数标题,带动态数字",
   "settings:mcp.quick.content": "快捷消息的正文:用户内容字段",
-  "settings:plugins.hook_tool_call": "插件详情里的开关:在页内视图栈的深层,搜索定位不到",
-  "settings:plugins.tools_title": "插件详情「工具与指令」页签的分组标题(同上)",
-  "settings:plugins.commands_title": "插件详情「工具与指令」页签的分组标题(同上)",
-  "settings:plugins.mcp_title": "插件详情「工具与指令」页签的分组标题(同上)",
-  "settings:plugins.source_url": "「市场源」弹窗里的输入项:弹窗字段,不是设置项",
-  "settings:plugins.source_name": "「市场源」弹窗里的输入项(同上)",
-  "settings:plugins.source_engine": "「市场源」弹窗里的输入项(同上)",
 };
 
 function sourceFiles(dir: string): string[] {
@@ -150,8 +143,10 @@ describe("全覆盖锁", () => {
   const indexed = new Set(SETTINGS_SEARCH_INDEX.map((entry) => entry.titleKey ?? entry.label));
 
   test("扫描器本身有效(防止正则失效导致全绿)", () => {
-    expect(scanned.size).toBeGreaterThan(80);
-    expect(scanned.has("settings:proxy.mode")).toBe(true);
+    // 内网版删掉代理、搜索引擎、MCP、技能、插件、WebDAV/S3/Web 服务、语音识别、赞助等页后,
+    // 静态设置行约 70 条;阈值随页面数下调,仍有具体 key 的断言防止扫描器整体失效。
+    expect(scanned.size).toBeGreaterThan(60);
+    expect(scanned.has("settings:proxy.port_title")).toBe(true);
     expect(scanned.has("API Key")).toBe(true);
     // 嵌在 control={…} 里的按钮 title 不是设置行标题。
     expect(scanned.has("settings:models.edit_prompt")).toBe(false);
@@ -197,16 +192,16 @@ describe("打分", () => {
   });
 
   test("结果按分数降序", () => {
-    const results = searchSettings("代理", zhT);
+    const results = searchSettings("助手", zhT);
     expect(results.length).toBeGreaterThan(3);
     for (let i = 1; i < results.length; i++) expect(results[i - 1].score).toBeGreaterThanOrEqual(results[i].score);
   });
 
   test("标题全等 > 前缀 > 包含", () => {
-    const results = searchSettings("代理", zhT);
-    expect(results[0]).toMatchObject({ title: "代理", score: 4 }); // 页面「代理」
-    expect(results.find((r) => r.title === "代理模式")?.score).toBe(3);
-    expect(results.find((r) => r.title === "当前代理")?.score).toBe(2);
+    const results = searchSettings("助手", zhT);
+    expect(results[0]).toMatchObject({ title: "助手", score: 4 }); // 页面「助手」
+    expect(results.find((r) => r.title === "助手记忆")?.score).toBe(3);
+    expect(results.find((r) => r.title === "聊天中使用助手头像")?.score).toBe(2);
   });
 
   test("面包屑命中次于标题命中", () => {
@@ -217,8 +212,8 @@ describe("打分", () => {
   });
 
   test("同义词兜底,大小写不敏感", () => {
-    const results = searchSettings("vpn", zhT);
-    expect(results.map((r) => r.title)).toContain("代理");
+    const results = searchSettings("监听", zhT);
+    expect(results.map((r) => r.title)).toContain("网络");
     expect(results.every((r) => r.score === 0.5)).toBe(true);
   });
 

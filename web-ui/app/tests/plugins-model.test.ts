@@ -1,5 +1,7 @@
-// plugins-model.test.ts — 插件页首页的分组、筛选、排序与徽标判定(多引擎用假引擎表),来源与副信息的取值,
-// 详情用到的审计对象解析、问题计数、README 图片过滤与 MCP 服务对位。
+// plugins-model.test.ts — 插件记录的分组、筛选、排序与徽标判定(多引擎用假引擎表),来源与副信息的取值,
+// 详情用到的审计对象解析、问题计数、README 图片过滤与 MCP 服务对位,以及显示名/市场记录还原。
+// 内网专用:插件市场卡与上传页下线,依附其上的「月下载量」「上传初查」两条测试随之删除;
+// 本文件剩下的都是仍被消息流(pluginDisplayName 等)使用的模型层纯函数。
 import { describe, expect, test } from "bun:test";
 
 import {
@@ -18,8 +20,6 @@ import {
   stripRelativeImages,
   type PluginRowModel,
 } from "~/components/settings/extensions/plugins/model";
-import { formatMonthlyDownloads } from "~/components/settings/extensions/plugins/market-card";
-import { uploadFileProblem } from "~/components/settings/extensions/plugins/upload-view";
 import { DEFAULT_PLUGIN_FILTERS, type PluginHomeFilters } from "~/stores/plugins-view-store";
 import type { EnginePluginRecord, EnginePluginViewDto } from "~/types/plugins";
 
@@ -219,19 +219,3 @@ test("市场条目对已装记录:同引擎、同包名、装进安装目录的�
   expect(marketInstalledRecord(records, "dsh", "d")?.id).toBe("dsh:d");
 });
 
-test("月下载量用紧凑写法", () => {
-  expect(formatMonthlyDownloads(995000, "zh-CN")).toBe("99.5万");
-  expect(formatMonthlyDownloads(995000, "en-US")).toBe("995K");
-  expect(formatMonthlyDownloads(812, "en-US")).toBe("812");
-});
-
-test("上传的前端初查:扩展名(不分大小写)、空文件、两种上限", () => {
-  const mb = 1024 * 1024;
-  expect(uploadFileProblem({ name: "a.TGZ", size: 10 })).toBeNull();
-  expect(uploadFileProblem({ name: "a.tar.gz", size: 50 * mb })).toBeNull();
-  expect(uploadFileProblem({ name: "a.gz", size: 10 })).toBe("upload_bad_type");
-  expect(uploadFileProblem({ name: "a.exe", size: 10 })).toBe("upload_bad_type");
-  expect(uploadFileProblem({ name: "a.zip", size: 0 })).toBe("upload_empty");
-  expect(uploadFileProblem({ name: "a.zip", size: 50 * mb + 1 })).toBe("upload_too_large_archive");
-  expect(uploadFileProblem({ name: "a.mjs", size: mb + 1 })).toBe("upload_too_large_script");
-});

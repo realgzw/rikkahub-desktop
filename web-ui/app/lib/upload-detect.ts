@@ -6,6 +6,7 @@ import { fileTypeFromBuffer } from "file-type";
 // zip 容器类文档:magic bytes 只能证明"是 zip",具体格式由扩展名兜底判定。
 const ZIP_CONTAINER_MIME_BY_EXTENSION: Record<string, string> = {
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ".epub": "application/epub+zip",
 };

@@ -1,10 +1,10 @@
 // plugin-attribution.test.tsx — 插件署名与插件界面(P6.3):工具卡署名的解析、「来自插件 X」与 D14「被插件 X 拒绝」的
-// 呈现、否决跳转定位到插件开关、插件对话框卡的四种形态(含 editor)。
+// 呈现、插件对话框卡的四种形态(含 editor)。内网版插件管理页下线后,署名与否决不再带跳转入口。
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { openPluginVetoSwitch, readToolAttribution } from "~/components/message/parts/plugin-attribution";
+import { PluginSourceLink, readToolAttribution } from "~/components/message/parts/plugin-attribution";
 import { ToolPart as ToolStepPart, PendingToolAttentionCard } from "~/components/message/parts/tool-part";
 import { WorkspaceActionCard } from "~/components/message/parts/workspace-tool-part";
 import { EnginePluginPanel } from "~/components/workspace/engine-plugin-panel";
@@ -14,8 +14,6 @@ import i18n from "~/i18n";
 import { useAppStore } from "~/stores/app-store";
 import { CHAT_CONTAINER } from "~/stores/container-tabs-store";
 import { useConversationStore } from "~/stores/conversation-store";
-import { usePluginsViewStore } from "~/stores/plugins-view-store";
-import { useSettingsDialogStore } from "~/stores/settings-dialog-store";
 import type { EngineUiStateEventDto, Settings, ToolPart } from "~/types";
 
 // 静态渲染时 zustand 读的是初始状态(服务端快照),测试数据要同时写进初始状态对象才看得到;跑完还原,不串到别的测试文件。
@@ -62,12 +60,13 @@ describe("工具卡署名的解析", () => {
 describe("工具卡上的呈现", () => {
   const vetoed = { metadata: { attribution: { blockedBy: { pluginId: "pi:guard-pkg", reason: "不许写密钥" } } } };
 
-  test("插件工具的步骤写「来自插件 X」;否决写「被插件 X 拒绝:原因」+「插件设置」入口", () => {
+  test("插件工具的步骤写「来自插件 X」;否决写「被插件 X 拒绝:原因」,不再带插件设置入口", () => {
     const html = render(React.createElement(ToolStepPart, { tool: tool("todo_add", { metadata: { attribution: { pluginId: "pi:todo-pkg" } } }) }));
     expect(html).toContain("来自插件 待办");
     const blocked = render(React.createElement(ToolStepPart, { tool: tool("todo_add", { output: [{ error: "Blocked" }], ...vetoed }) }));
     expect(blocked).toContain("被插件 守门员 拒绝：不许写密钥");
-    expect(blocked).toContain("插件设置");
+    // 「拓展 › 插件」页已下线,留着的「插件设置」按钮只会把用户扔到别的设置页。
+    expect(blocked).not.toContain("插件设置");
   });
 
   test("被否决的工作区动作卡默认展开,正文是否决行而不是引擎的原始报错", () => {
@@ -106,18 +105,11 @@ describe("工具卡上的呈现", () => {
     expect(other).not.toContain("此会话内总是允许");
   });
 
-  test("「插件设置」跳到否决方的详情概览,并定位高级设置里的拦截开关", () => {
-    openPluginVetoSwitch("pi:guard-pkg");
-    const top = usePluginsViewStore.getState().stack.at(-1);
-    expect(top).toEqual({ kind: "detail", pluginId: "pi:guard-pkg", tab: "overview" });
-    const { open, focusTarget } = useSettingsDialogStore.getState();
-    expect(open).toBe(true);
-    expect(focusTarget).toMatchObject({
-      page: "extensions/plugins",
-      title: i18n.t("settings:plugins.hook_tool_call"),
-      advanced: true,
-      tab: i18n.t("settings:plugins.tab_overview"),
-    });
+  test("插件管理页下线后,署名链接退成纯文字,不再有跳转按钮", () => {
+    const html = render(React.createElement(PluginSourceLink, { pluginId: "pi:todo-pkg" }));
+    expect(html).toContain("来自插件 待办");
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("打开插件详情");
   });
 });
 

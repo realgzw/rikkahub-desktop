@@ -1,15 +1,13 @@
 // 输入框左下角「拓展」(D19,方案 §5.12):这里的开关只写当前会话(新会话发出前写草稿,见
 // useExtensionSelection)。页签来自拓展类别表,列表组件与助手的「拓展管理」弹窗共用;徽标 = 各类已选且
-// 此刻可用的条目数之和。插件只对工作区会话生效,所在列是聊天时「插件」页签只给一句说明、不计数。
+// 此刻可用的条目数之和。
 
 import * as React from "react";
 import { ExternalLink, PackageIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
 
 import { usePaneContainer } from "~/components/workspace/pane-container-context";
 import { usePickerPopover } from "~/hooks/use-picker-popover";
-import type { ComposerPickerRequest } from "~/lib/client-commands";
 import { extractErrorMessage } from "~/lib/error";
 import { cn } from "~/lib/utils";
 import { CHAT_CONTAINER } from "~/stores/container-tabs-store";
@@ -24,14 +22,9 @@ import {
   PopoverTrigger,
 } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
-import { SettingsLink, openSettings } from "~/components/settings/settings-link";
+import { SettingsLink } from "~/components/settings/settings-link";
 import { EXTENSION_CATEGORIES, type ExtensionCategoryId } from "~/components/settings/extensions/categories";
-import {
-  AVAILABLE_COUNTS,
-  SELECTION_COUNTS,
-  SELECTION_LISTS,
-  useSkillSummaries,
-} from "~/components/settings/extensions/selection-lists";
+import { AVAILABLE_COUNTS, SELECTION_COUNTS, SELECTION_LISTS } from "~/components/settings/extensions/selection-lists";
 import type { ExtensionSelection } from "@server/assistants/extension-selection";
 
 import { PickerErrorAlert } from "./picker-error-alert";
@@ -43,8 +36,6 @@ export interface ExtensionPickerButtonProps {
   /** 选择的数据源已就绪(会话快照已到 / 新会话有草稿键)。 */
   ready: boolean;
   disabled?: boolean;
-  /** /mcp、/skill 指令打开到对应页签的请求。 */
-  openRequest?: ComposerPickerRequest | null;
   className?: string;
 }
 
@@ -54,50 +45,24 @@ function ExtensionPickerButtonImpl({
   onChange,
   ready,
   disabled = false,
-  openRequest,
   className,
 }: ExtensionPickerButtonProps) {
   const { t } = useTranslation("input");
-  const navigate = useNavigate();
   const canUse = Boolean(settings && ready && !disabled);
   const { open, setOpen, error, setError, popoverProps } = usePickerPopover(canUse);
-  // 每次打开重拉技能目录,拿到刚在技能页新建的。
-  const [openCount, setOpenCount] = React.useState(0);
-  React.useEffect(() => {
-    if (open) setOpenCount((count) => count + 1);
-  }, [open]);
-  const skills = useSkillSummaries(Boolean(settings), openCount);
   const [tab, setTab] = React.useState<ExtensionCategoryId | null>(null);
   const chatConversation = usePaneContainer() === CHAT_CONTAINER;
 
-  // 只认新来的请求(重挂载不重放)。一类可选的都没有时按钮不出现,改去设置里对应的拓展页,入口不落空。
-  const handledRequest = React.useRef(openRequest?.seq ?? 0);
-  React.useEffect(() => {
-    if (!openRequest || openRequest.seq === handledRequest.current) return;
-    handledRequest.current = openRequest.seq;
-    const target = openRequest.picker;
-    if (target !== "mcp" && target !== "skills") return;
-    const shown =
-      settings !== null &&
-      EXTENSION_CATEGORIES.some((item) => AVAILABLE_COUNTS[item.id]({ settings, skills, chatConversation }) > 0);
-    if (!canUse || !shown) {
-      openSettings(navigate, `?section=extensions&sub=${target}`);
-      return;
-    }
-    setTab(target);
-    setOpen(true);
-  }, [canUse, chatConversation, navigate, openRequest, setOpen, settings, skills]);
-
   if (!settings) return null;
   const available = Object.fromEntries(
-    EXTENSION_CATEGORIES.map((item) => [item.id, AVAILABLE_COUNTS[item.id]({ settings, skills, chatConversation })]),
+    EXTENSION_CATEGORIES.map((item) => [item.id, AVAILABLE_COUNTS[item.id]({ settings, chatConversation })]),
   ) as Record<ExtensionCategoryId, number>;
   // 一类都没有可选的条目时不出现(入口在拓展页);否则打开时停在用户上次看的页签,初次落在第一个有内容的。
   const firstAvailable = EXTENSION_CATEGORIES.find((item) => available[item.id] > 0)?.id;
   if (!firstAvailable) return null;
   const activeTab = tab ?? firstAvailable;
   const selectedCount = EXTENSION_CATEGORIES.reduce(
-    (sum, item) => sum + SELECTION_COUNTS[item.id]({ settings, skills, selection, chatConversation }),
+    (sum, item) => sum + SELECTION_COUNTS[item.id]({ settings, selection, chatConversation }),
     0,
   );
   const List = SELECTION_LISTS[activeTab];
@@ -136,7 +101,7 @@ function ExtensionPickerButtonImpl({
 
         <div role="tablist" className="flex overflow-x-auto border-b px-3">
           {EXTENSION_CATEGORIES.map((item) => {
-            const count = SELECTION_COUNTS[item.id]({ settings, skills, selection, chatConversation });
+            const count = SELECTION_COUNTS[item.id]({ settings, selection, chatConversation });
             const active = activeTab === item.id;
             return (
               <button
@@ -167,7 +132,6 @@ function ExtensionPickerButtonImpl({
             <div role="tabpanel" className="pr-3">
               <List
                 settings={settings}
-                skills={skills}
                 selection={selection}
                 onChange={handleChange}
                 disabled={!canUse}

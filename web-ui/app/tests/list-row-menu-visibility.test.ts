@@ -60,14 +60,9 @@ describe("设置列表 SettingsListRow", () => {
   });
 
   test("「至少保留一个」的列表:只剩一条时不给删除项(菜单项在、点了却无反应即空壳)", () => {
+    // 内网专用:供应商页已改成只读(添加/复制/删除整块行菜单被摘),这里只锁仍带行菜单的助手页。
     const read = (name: string) =>
       readFileSync(join(import.meta.dir, "..", "components", "settings", name), "utf8");
-    expect(read("providers/index.tsx")).toContain(
-      "...(settings.providers.length > 1",
-    );
-    expect(read("providers/index.tsx")).toContain(
-      "[deleteRowAction(() => deleteProviderById(provider.id))]",
-    );
     expect(read("assistants.tsx")).toContain(
       "...(settings.assistants.length > 1",
     );
@@ -76,15 +71,12 @@ describe("设置列表 SettingsListRow", () => {
     );
   });
 
-  test("六页复制动作都进同一个右键/⋯菜单(菜单项顺序:复制在前、删除垫底)", () => {
+  test("仍带行菜单的列表页:复制动作都进同一个右键/⋯菜单(菜单项顺序:复制在前、删除垫底)", () => {
     const read = (name: string) =>
       readFileSync(join(import.meta.dir, "..", "components", "settings", name), "utf8");
+    // 内网专用:搜索引擎、MCP、技能、插件四页已下线;供应商页改成只读,行菜单整块摘掉。
     const pages = [
       "assistants.tsx",
-      "providers/index.tsx",
-      "search.tsx",
-      "extensions/mcp.tsx",
-      "extensions/skills.tsx",
       "extensions/injection.tsx",
       "extensions/quick-messages.tsx",
       "speech.tsx",
@@ -98,7 +90,7 @@ describe("设置列表 SettingsListRow", () => {
       expect(firstCopy).toBeGreaterThan(-1);
       expect(firstDelete).toBeGreaterThan(firstCopy);
     }
-    // 语音两页:TTS 系统语音(设备能力)不进复制/删除;ASR 无系统行,复制+删除全量。
+    // 语音页(语音识别已下线,只剩 TTS):系统语音(设备能力)不进复制/删除。
     const tts = read("speech.tsx");
     expect(tts).toContain('provider.type === "system"');
   });

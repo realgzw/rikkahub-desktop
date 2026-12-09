@@ -1,4 +1,4 @@
-import { BookOpen, File, FileText } from "lucide-react";
+import { BookOpen, File, FileSpreadsheet, FileText } from "lucide-react";
 
 import { resolveFileUrl } from "~/lib/files";
 
@@ -17,6 +17,10 @@ function getDocumentIcon(mime: string) {
   }
   if (mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
     return <FileText className="h-4 w-4" />;
+  }
+  // 表格与文档在附件列表里要一眼区分——台账/报表类附件是这一版新增的主要场景。
+  if (mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+    return <FileSpreadsheet className="h-4 w-4" />;
   }
   return <File className="h-4 w-4" />;
 }

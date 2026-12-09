@@ -1,15 +1,14 @@
-// 插件署名(方案 P6.3):工具卡与插件界面上的「来自插件 X」,D14 的「被插件 X 拒绝:原因」+ 跳到该插件的开关。
+// 插件署名(方案 P6.3):工具卡与插件界面上的「来自插件 X」,D14 的「被插件 X 拒绝:原因」。
 // 工具卡的数据挂在 metadata.attribution(P6.1,事件桥写入);插件显示名取设置里的插件记录。
-import { ArrowUpRight, Puzzle, ShieldBan } from "lucide-react";
+// 内网专用(2026-12-09):「拓展 › 插件」管理页已下线,原来通往该页的两个跳转入口(署名链接、
+// 否决通知里的「插件设置」按钮)一并摘掉——留着就是点不到的死链。插件运行时本身还在,
+// 所以署名与否决原因照常显示,只是不再提供配置入口。
+import { Puzzle, ShieldBan } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { settingsPageKey } from "~/components/settings/settings-nav";
 import { pluginDisplayName } from "~/components/settings/extensions/plugins/model";
-import i18n from "~/i18n";
 import { cn } from "~/lib/utils";
 import { useSettingsStore } from "~/stores/app-store";
-import { openPluginDetail } from "~/stores/plugins-view-store";
-import { requestSettingsFocus } from "~/stores/settings-dialog-store";
 import type { ToolCardAttribution, ToolPart } from "~/types";
 
 type Veto = NonNullable<ToolCardAttribution["blockedBy"]>;
@@ -42,18 +41,6 @@ export function usePluginFromLabel(pluginId: string): string {
   return name ? t("plugin.from", { plugin: name }) : t("plugin.from_unknown");
 }
 
-/** D14 的跳转:打开否决方的插件详情,定位并闪烁「允许这个插件拦截工具调用」开关(在高级设置里,替用户展开)。 */
-export function openPluginVetoSwitch(pluginId: string): void {
-  openPluginDetail(pluginId, "overview");
-  requestSettingsFocus({
-    page: settingsPageKey("extensions", "plugins"),
-    title: i18n.t("settings:plugins.hook_tool_call"),
-    advanced: true,
-    // 已停在这个插件详情的别的页签上时深链不动栈,要先切回概览。
-    tab: i18n.t("settings:plugins.tab_overview"),
-  });
-}
-
 /** 「来自插件 X」:纯文字,可以放进整行可点的步骤行里(不嵌套交互元素)。 */
 export function PluginSourceTag({ pluginId, className }: { pluginId: string; className?: string }) {
   const label = usePluginFromLabel(pluginId);
@@ -65,25 +52,13 @@ export function PluginSourceTag({ pluginId, className }: { pluginId: string; cla
   );
 }
 
-/** 「来自插件 X ↗」:点开插件详情;认领不到来源时退成不可点的文字。 */
+/** 「来自插件 X」:插件管理页下线后不再是可点链接,保留导出名让两处调用方不用改。 */
 export function PluginSourceLink({ pluginId }: { pluginId: string }) {
-  const { t } = useTranslation("message");
   const label = usePluginFromLabel(pluginId);
-  if (!pluginId) return <p className="text-xs text-muted-foreground">{label}</p>;
-  return (
-    <button
-      type="button"
-      onClick={() => openPluginDetail(pluginId)}
-      title={t("plugin.open")}
-      className="inline-flex max-w-full items-center gap-0.5 rounded text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-    >
-      <span className="truncate">{label}</span>
-      <ArrowUpRight className="size-3 shrink-0" aria-hidden />
-    </button>
-  );
+  return <p className="text-xs text-muted-foreground">{label}</p>;
 }
 
-/** 「被插件 X 拒绝:原因」+「插件设置」入口。入口是按钮,放在步骤行之外。 */
+/** 「被插件 X 拒绝:原因」。原本附带的「插件设置」跳转随插件管理页一起下线。 */
 export function PluginVetoNotice({ veto, className }: { veto: Veto; className?: string }) {
   const { t } = useTranslation("message");
   const plugin = usePluginName(veto.pluginId);
@@ -95,18 +70,6 @@ export function PluginVetoNotice({ veto, className }: { veto: Veto; className?: 
           {veto.reason ? t("plugin.blocked", { plugin, reason: veto.reason }) : t("plugin.blocked_no_reason", { plugin })}
         </span>
       </span>
-      <button
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation();
-          openPluginVetoSwitch(veto.pluginId);
-        }}
-        title={t("plugin.settings_hint")}
-        className="inline-flex shrink-0 items-center gap-0.5 rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      >
-        {t("plugin.settings")}
-        <ArrowUpRight className="size-3" aria-hidden />
-      </button>
     </div>
   );
 }
