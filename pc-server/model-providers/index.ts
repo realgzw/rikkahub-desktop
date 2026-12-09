@@ -8,7 +8,8 @@ import { state } from "../persistence/json-store";
 import { OAUTH_FLOWS } from "./auth/flows";
 import { isKimiK3Model, isKimiReasoningModel } from "./request-dialect";
 
-export const DEFAULT_AUTO_MODEL_ID = "b7055fb4-39f9-4042-a88a-0d80ed76cf08";
+// DEFAULT_AUTO_MODEL_ID(标题/翻译/压缩等辅助任务的兜底模型)挪到文件下半部的
+// 内网入口常量块之后定义——它现在指向内部模型,而 const 有 TDZ,不能在这里前向引用。
 
 export function inferModelAbilities(modelId: string): string[] {
   const name = modelId.toLowerCase();
@@ -229,7 +230,60 @@ export function placeOAuthProvidersAfterAnchors(providers: Provider[]): Provider
   return list;
 }
 
-export function defaultProviders(): Provider[] {
+// ── 内网专用:唯一的模型入口 ────────────────────────────────────────────────
+//
+// 本项目是内网专用工具,只连单位自建推理服务(llama.cpp 的 OpenAI 兼容端点)。
+// 上游的 22 家公网供应商定义仍保留在 legacyBuiltinProviders()(代码不删,便于对照与将来
+// 回退),但不再进入任何默认/初始 state;老 state 里的其余供应商由 normalizeState 收敛掉。
+//
+// 三个 id 都是**固定值而非 id() 随机生成**:
+//   - provider/model id 要跨重启、跨备份稳定,老会话的 modelId 引用才不会断;
+//   - 值沿用用户此前手工添加的这一行,升级后历史会话仍指得到同一个模型。
+// 换机器/换模型时改这里的常量并重新编译即可(需求:固定入口写在代码里)。
+export const INTERNAL_PROVIDER_ID = "48bee627-0bb3-4a9c-bc86-5b9395201ace";
+export const INTERNAL_MODEL_ID = "058d0123-b67d-4262-8807-e36fcb5dcc99";
+export const INTERNAL_MODEL_NAME = "qwen4-35b-a3b-ud-q5_k_xl";
+export const INTERNAL_MODEL_DISPLAY_NAME = "Qwen4 35B (Q5_K_XL)";
+export const INTERNAL_BASE_URL = "http://192.168.1.86:8080/v1";
+/** 服务端密钥(llama.cpp --api-key)。内网工具按需求写死在代码里;留空表示服务端不校验。 */
+export const INTERNAL_API_KEY = "sk-strata-afpqDcdLPk7lalrvJiLbJTTYjmtYNzLQ";
+/** 上下文窗口:llama.cpp /props 的 default_generation_settings.n_ctx 实测值。
+ *  自建部署不在 models.dev 目录里,不在这里登记的话前端用量环没有分母、
+ *  pi 自动压缩也只能退回默认值(80% 阈值就落不到实处)。 */
+export const INTERNAL_CONTEXT_WINDOW = 131_072;
+
+/** 标题/翻译/建议/压缩等辅助任务的兜底模型。上游此处用的是 OpenAI 预置里的一个
+ *  model id;预置已不再铺开,兜底必须跟着指向内网入口,否则这些辅助功能全部找不到模型。 */
+export const DEFAULT_AUTO_MODEL_ID = INTERNAL_MODEL_ID;
+
+/** 内网模型入口。builtIn:false——不是"内置预置",避免被预置重排/改名/下架清理逻辑碰到。 */
+export function internalProvider(): Provider {
+  return provider({
+    id: INTERNAL_PROVIDER_ID,
+    name: "内网模型",
+    baseUrl: INTERNAL_BASE_URL,
+    enabled: true,
+    builtIn: false,
+    apiKey: INTERNAL_API_KEY,
+    shortDescription: "单位自建推理服务(llama.cpp / OpenAI 兼容)",
+    testPassed: true,
+    models: [
+      {
+        id: INTERNAL_MODEL_ID,
+        modelId: INTERNAL_MODEL_NAME,
+        displayName: INTERNAL_MODEL_DISPLAY_NAME,
+        type: "CHAT",
+        inputModalities: ["TEXT", "IMAGE"],
+        outputModalities: ["TEXT"],
+        abilities: ["TOOL"],
+        tools: [],
+      },
+    ],
+  });
+}
+
+/** 上游的 22 家公网供应商预置。代码保留(需求:只隐藏不删),但不再被 defaultProviders 引用。 */
+export function legacyBuiltinProviders(): Provider[] {
   return [
     provider({
       id: "1eeea727-9ee5-4cae-93e6-6fb01a4d051e",
@@ -382,6 +436,14 @@ export function defaultProviders(): Provider[] {
       authMode: "oauth",
     }),
   ];
+}
+
+/**
+ * 出厂供应商清单:只有内网入口一个。
+ * 上游预置见 legacyBuiltinProviders()——保留代码、不进默认值,界面也不再暴露。
+ */
+export function defaultProviders(): Provider[] {
+  return [internalProvider()];
 }
 
 export function findModel(modelId: string | null | undefined) {

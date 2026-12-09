@@ -59,10 +59,13 @@ const apiError = (message: string) => JSON.stringify({ error: { message, type: "
 
 function selectDeepSeek(fields: Record<string, JsonValue> = {}) {
   const next = defaultState() as State;
-  const index = next.settings.searchServices.findIndex((service) => (service as Record<string, JsonValue>).type === "deepseek");
-  expect(index).toBeGreaterThanOrEqual(0);
-  next.settings.searchServices[index] = { type: "deepseek", id: "ds", name: "DeepSeek", apiKey: "k1", url: base, ...fields };
-  next.settings.searchServiceSelected = index;
+  // 内网版默认不再预置搜索服务(searchServices 恒为空),测试自己造两行:
+  // 0 号是普通服务(给「别的服务不带运算符」那条用),1 号是 DeepSeek。
+  next.settings.searchServices = [
+    { type: "bing_local", id: "other", name: "Bing" },
+    { type: "deepseek", id: "ds", name: "DeepSeek", apiKey: "k1", url: base, ...fields },
+  ] as never;
+  next.settings.searchServiceSelected = 1;
   next.settings.enableWebSearch = true;
   jsonStore.setState(next);
 }

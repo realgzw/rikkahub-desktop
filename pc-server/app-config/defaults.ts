@@ -3,8 +3,6 @@
 
 import type { State } from "../foundation/types";
 import type { Settings } from "../foundation/types/settings";
-import { id } from "../foundation/utils";
-import { RUNNING_IN_CONTAINER } from "../foundation/platform";
 import { DEFAULT_AUTO_MODEL_ID, defaultProviders } from "../model-providers";
 import { DEFAULT_SYSTEM_TTS_ID, defaultTtsProviders } from "../media/tts";
 import { defaultAssistant } from "../assistants";
@@ -124,29 +122,10 @@ export function defaultSettings(): Settings {
       },
     ],
     assistantTags: [],
-    // 默认搜索服务清单,顺序对齐 APP SearchServiceOptions.TYPES("add provider" 选择器顺序)。
-    // bing_local/rikkahub 是免测预置;其余带空 key 待用户配置。custom_js 不进默认(需写脚本,由用户手动添加)。
-    searchServices: [
-      { type: "bing_local", id: id(), name: "Bing" },
-      { type: "rikkahub", id: id(), name: "RikkaHub", apiKey: "", depth: "standard" },
-      { type: "zhipu", id: id(), name: "智谱", apiKey: "" },
-      { type: "doubao", id: id(), name: "豆包", apiKey: "", mode: "custom" },
-      { type: "tavily", id: id(), name: "Tavily", apiKey: "", depth: "advanced" },
-      { type: "exa", id: id(), name: "Exa", apiKey: "" },
-      { type: "searxng", id: id(), name: "SearXNG", url: "", engines: "", language: "" },
-      { type: "linkup", id: id(), name: "LinkUp", apiKey: "", depth: "standard" },
-      { type: "brave", id: id(), name: "Brave", apiKey: "" },
-      { type: "metaso", id: id(), name: "秘塔", apiKey: "" },
-      { type: "ollama", id: id(), name: "Ollama", apiKey: "" },
-      { type: "perplexity", id: id(), name: "Perplexity", apiKey: "" },
-      { type: "firecrawl", id: id(), name: "Firecrawl", apiKey: "" },
-      { type: "jina", id: id(), name: "Jina", apiKey: "" },
-      { type: "bocha", id: id(), name: "博查", apiKey: "" },
-      { type: "grok", id: id(), name: "Grok", apiKey: "", customUrl: "https://api.x.ai/v1/responses", model: "grok-4-fast" },
-      { type: "tinyfish", id: id(), name: "Tinyfish", apiKey: "" },
-      { type: "serper", id: id(), name: "Serper", apiKey: "" },
-      { type: "deepseek", id: id(), name: "DeepSeek", apiKey: "" },
-    ],
+    // 内网专用:内置搜索引擎全部关闭。上游预置的 19 家(Bing/智谱/豆包/Tavily/Exa…)
+    // 都要连公网 API,内网机器出不去。留空数组后,聊天输入框不出现"联网搜索"入口,
+    // 模型也没有可调用的搜索工具;老 state 里的残留清单由 applyInternalEntryOnly 清掉。
+    searchServices: [],
     searchCommonOptions: { resultSize: 10 },
     searchServiceSelected: 0,
     dismissedSearchServiceTypes: [],
@@ -183,8 +162,9 @@ export function defaultSettings(): Settings {
       items: ["DATABASE", "FILES"],
     },
     proxyConfig: {
-      // 容器部署默认 env(docker 注入 HTTPS_PROXY); 桌面默认 auto(跟随系统代理)
-      mode: RUNNING_IN_CONTAINER ? "env" : "auto",
+      // 内网专用:出站一律直连(代理页已删,界面上无处可改)。容器里也不跟 env——
+      // Docker 注入的 HTTPS_PROXY 对"连内网模型"没有意义,反而可能把请求带偏。
+      mode: "direct",
       url: "",
       username: "",
       password: "",

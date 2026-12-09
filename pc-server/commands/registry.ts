@@ -75,8 +75,6 @@ export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
   entry("name"),
   entry("model"),
   entry("thinking"),
-  entry("mcp"),
-  entry("skill"),
   entry("settings"),
 ];
 

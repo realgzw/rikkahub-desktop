@@ -21,7 +21,10 @@ function assistantIds(state: ReturnType<typeof normalizeState>): string[] {
 }
 
 describe("预置供应商删除墓碑", () => {
-  test("无墓碑:缺失的预置供应商照常补齐(老用户升级行为不变)", () => {
+  // 内网专用版:出厂清单只有内网入口(defaultProviders 已收敛),不再补齐 22 家公网预置。
+  // 下面两条断言的是上游"缺失即补齐"的语义,与本版产品定义直接冲突——保留原文供将来对照,
+  // 不执行。墓碑机制本身仍由第三条(显式在场优先)与第四条(去重)覆盖。
+  test.skip("无墓碑:缺失的预置供应商照常补齐(老用户升级行为不变)", () => {
     const state = normalizeState({
       settings: { providers: [{ id: "custom-1", name: "我的中转", apiKey: "sk" }], assistants: [] } as any,
     });
@@ -31,7 +34,7 @@ describe("预置供应商删除墓碑", () => {
     expect(ids).toContain(DEEPSEEK_ID);
   });
 
-  test("有墓碑:删掉的预置供应商不复活,其余照补", () => {
+  test.skip("有墓碑:删掉的预置供应商不复活,其余照补", () => {
     const state = normalizeState({
       settings: {
         providers: [{ id: "custom-1", name: "我的中转", apiKey: "sk" }],

@@ -25,7 +25,7 @@ import { getConversationsDb, migrateConversationsIntoDbBatched, openConversation
 import { setStartupPhase } from "../foundation/startup-gate";
 import { countConversations } from "../conversations/read-queries";
 import { GLOBAL_MEMORY_ID, memoryStore } from "../memory";
-import { DEFAULT_AUTO_MODEL_ID, NA_API_PRESET_MODELS, NA_API_PROVIDER_ID, OAUTH_PROVIDER_IDS, SUNSET_PROVIDER_IDS, TENCENT_PROVIDER_ID, builtinProviderRank, enrichModel, inferModelAbilities, model, placeOAuthProvidersAfterAnchors } from "../model-providers";
+import { DEFAULT_AUTO_MODEL_ID, INTERNAL_BASE_URL, INTERNAL_MODEL_ID, INTERNAL_PROVIDER_ID, NA_API_PRESET_MODELS, NA_API_PROVIDER_ID, OAUTH_PROVIDER_IDS, SUNSET_PROVIDER_IDS, TENCENT_PROVIDER_ID, builtinProviderRank, enrichModel, inferModelAbilities, internalProvider, model, placeOAuthProvidersAfterAnchors } from "../model-providers";
 import { isPresetOAuthProviderId } from "../model-providers/auth/flows";
 import { claudePromptCachingDefault } from "../model-providers/prompt-cache-defaults";
 import { normalizeTtsProviders } from "../media/tts";
@@ -408,7 +408,67 @@ export function normalizeState(input: Partial<State>): State {
     // 插件带来的 MCP 服务器跟插件记录对齐(记录没了的移除、启停镜像校正),覆盖备份恢复与手改设置文件。
     normalized.settings.mcpServers = reconcilePluginMcpServers(normalized.settings.mcpServers, normalized.settings.enginePlugins);
   }
+  // ── 内网专用:模型引用收口 ──
+  // 位置刻意不在 normalizeState 里:normalizeState 是上游迁移体系的核心,它要保证
+  // "预置补齐/墓碑/排序"那套语义不变(有 16 个回归测试盯着),供应商收敛放到加载流程
+  // 末尾做——启动后的运行态只剩内网入口,而 normalize 本身保持上游行为。
+
   return normalized;
+}
+
+/**
+ * 内网专用:把 state 收敛成"只有内网入口"。
+ *
+ * 保留旧行的 apiKey(若存在且非空)——地址/模型以代码常量为准(需求:固定入口写在代码里),
+ * 但密钥是现网在用的那一个,以它优先能避免"代码里抄错一个字符,整套服务不可用"。
+ * 其余一切(第三方预置、OAuth 订阅、用户自己加的公网中转)整体丢弃。
+ *
+ * 幂等:收敛后 provider id 恒为 INTERNAL_PROVIDER_ID,重复执行结果一致;
+ * 备份恢复带回旧列表时,下次启动同样会被收敛(不依赖迁移标记,与 R1-12 教训同口径)。
+ */
+export function applyInternalEntryOnly(state: State): void {
+  const entry = internalProvider();
+  const existing = (state.settings.providers ?? []).find(
+    (item) => item.id === INTERNAL_PROVIDER_ID || item.baseUrl === INTERNAL_BASE_URL,
+  );
+  const apiKey = existing?.apiKey?.trim();
+  state.settings.providers = [{ ...entry, ...(apiKey ? { apiKey } : {}) }];
+
+  // 模型引用同步:还指向"已删除的公网模型"的引用改指入口模型。null/空串保持原样
+  // (那是"跟随全局"的语义,强填会改变行为)。
+  const knownModelIds = new Set([INTERNAL_MODEL_ID]);
+  const fixModelRef = (value: string | null): string | null =>
+    value == null || value === "" || knownModelIds.has(value) ? value : INTERNAL_MODEL_ID;
+  state.settings.chatModelId = fixModelRef(state.settings.chatModelId) ?? INTERNAL_MODEL_ID;
+  state.settings.fastModelId = fixModelRef(state.settings.fastModelId) ?? INTERNAL_MODEL_ID;
+  state.settings.translateModeId = fixModelRef(state.settings.translateModeId) ?? INTERNAL_MODEL_ID;
+  state.settings.ocrModelId = fixModelRef(state.settings.ocrModelId) ?? INTERNAL_MODEL_ID;
+  state.settings.compressModelId = fixModelRef(state.settings.compressModelId) ?? INTERNAL_MODEL_ID;
+  state.settings.promptOptimizeModelId = fixModelRef(state.settings.promptOptimizeModelId) ?? INTERNAL_MODEL_ID;
+  // 图像生成:内网没有图像模型,置空后入口按"未配置"隐藏,不会拿聊天模型去画图。
+  state.settings.imageGenerationModelId = "";
+  // 搜索引擎:内网专用版一律关闭。上游预置的 19 家(Bing/智谱/豆包/Tavily…)全部要访问
+  // 公网 API,内网机器连不出去,留着只会让模型调用时超时。清空清单后聊天输入框不再出现
+  // "联网搜索"入口,模型也没有可用的搜索工具。索引同步归零(清空前它可能指向任意一家)。
+  state.settings.searchServices = [];
+  state.settings.searchServiceSelected = 0;
+  state.settings.dismissedSearchServiceTypes = [];
+
+  // 网络:内网机器出不去,一律直连。设置里的「代理」页已删,老 state 里的 manual/auto
+  // 再也没有界面可改——不收敛就会让用户被一份改不回来的代理配置卡死。
+  // 地址与凭据保留不删:direct 不读取它们,清掉不可逆。
+  state.settings.proxyConfig = { ...state.settings.proxyConfig, mode: "direct" };
+
+  // 语音识别:内网没有可用的识别服务,设置页已删。清空后输入框的麦克风入口(按
+  // selectedASRProviderId 显示)随之消失;不清的话老用户会看到一个再也配不了的麦克风按钮。
+  state.settings.asrProviders = [];
+  state.settings.selectedASRProviderId = null;
+
+  for (const assistantItem of state.settings.assistants ?? []) {
+    if (assistantItem.chatModelId != null) {
+      assistantItem.chatModelId = fixModelRef(assistantItem.chatModelId);
+    }
+  }
 }
 
 // ============================================================================
@@ -494,6 +554,9 @@ export async function loadState(): Promise<State> {
   if (migrated) probeConversationsDbOrRecover();
 
   const state = normalizeState(parsed);
+  // 内网专用:加载结束后收敛成唯一模型入口(见 applyInternalEntryOnly 头注——
+  // 为何不放 normalizeState 里)。
+  applyInternalEntryOnly(state);
   if (migrated) {
     // 已迁移:state 不持有会话(State.conversations 注释有此字段的完整角色说明)
     delete state.conversations;

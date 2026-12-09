@@ -40,8 +40,8 @@ export const RELAY_POST_PATH = "/__rikkahub/relay";
 export const ORIGIN_RELAY_KEYS: readonly string[] = [
   // 打开的标签页与分栏布局(用户摆出来的工作区,丢了最心疼)
   "rikkahub.container-tabs.v2",
-  // 代理测试地址(纯 UI 偏好,设置页手填)
-  "rikkahub:proxy-test-url",
+  // 「rikkahub:proxy-test-url」是代理页里手填的测试地址,纯 UI 偏好;内网版代理页整页下线后
+  // 前端不再写这个键,白名单同步摘掉(少搬一个键 = 接力页暴露面更小)。
   // 首帧预绘制:根字号/字体链效果器的最终值(不搬 = 首帧可能闪默认值)
   "rikkahub.prepaint.v1",
   // 首帧预绘制:明暗模式(不搬 = 暗色用户首启白闪一帧)

@@ -6,7 +6,10 @@
 // 白折腾)比漏判(用户看到原文)更糟。调用点在 orchestrator 的生成失败分支,
 // 与 classifyProxyError 串成 代理 ?? 超上下文 ?? 输出上限 ?? 限流 ?? 原文 的分类链。
 
-export const CONTEXT_OVERFLOW_MESSAGE = "超出模型最大上下文窗口，建议压缩对话或切换窗口更大的模型";
+// 两条路都给出口:刚传了大文件(表格/PDF 超出注入预算)与对话太长是两种不同成因,
+// 原来只说"压缩对话或换更大模型"会把传文件的用户引到错误方向。
+export const CONTEXT_OVERFLOW_MESSAGE =
+  "超出模型上下文窗口。若刚上传了大文件，请把表格拆小、或只保留需要的工作表再上传；若对话较长，可先压缩上下文再发。"
 
 const CONTEXT_OVERFLOW_PATTERNS: RegExp[] = [
   // OpenAI 官方错误码;各 OpenAI 兼容网关(SiliconFlow/OpenRouter 等)大多原样转发

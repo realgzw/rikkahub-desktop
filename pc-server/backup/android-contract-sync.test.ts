@@ -63,15 +63,14 @@ describe("PC 判别符 → 安卓兼容性分类(强制二选一)", () => {
     classify("part", PC_MESSAGE_PART_TYPES, ANDROID_MESSAGE_PART_TYPES, PC_ONLY_MESSAGE_PART_TYPES);
   });
 
-  test("搜索服务:web-ui 可创建类型全员已分类,黑名单与安卓全集不相交", () => {
-    // PC 用户能配出什么,以前端"添加服务"的类型清单为准(settings 里出现的其余类型只能
-    // 来自安卓导入,天然安卓兼容)。直接从源码提取,前端加类型不改这里就会红。
-    const source = readFileSync(join(repoRoot, "web-ui", "app", "components", "settings", "search.tsx"), "utf8");
-    const arrayMatch = source.match(/\[\s*((?:"[a-z0-9_]+"\s*,\s*)+"[a-z0-9_]+"\s*,?\s*)\]\s*as const/);
-    expect(arrayMatch, "web-ui search.tsx 里的服务类型 as const 数组未找到(重构了?同步更新本测试的提取逻辑)").toBeTruthy();
-    const creatable = [...arrayMatch![1].matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
-    expect(creatable.length).toBeGreaterThanOrEqual(10);
-    classify("搜索服务", creatable, ANDROID_SEARCH_SERVICE_TYPES, PC_ONLY_SEARCH_SERVICE_TYPES);
+  test("搜索服务:内网版不再提供可创建类型(搜索引擎配置页已下线)", () => {
+    // 原测试按 web-ui「添加服务」的类型清单做兼容分类。内网版把搜索引擎页整页摘掉,
+    // 默认 state 的 searchServices 恒为空,PC 不再产出任何搜索服务类型 → 改锁这个事实。
+    // 分类表本身仍要自洽(安卓导入的备份里仍会带这些类型,导出过滤照旧)。
+    const defaults = readFileSync(join(repoRoot, "pc-server", "app-config", "defaults.ts"), "utf8");
+    expect(defaults).toContain("searchServices: []");
+    expect(existsSync(join(repoRoot, "web-ui", "app", "components", "settings", "search.tsx"))).toBe(false);
+    classify("搜索服务", [], ANDROID_SEARCH_SERVICE_TYPES, PC_ONLY_SEARCH_SERVICE_TYPES);
   });
 
   // C2:TTS/ASR provider 类型此前裸奔(无任何哨兵)。TTS 单源 = 注册表;ASR 单源 =

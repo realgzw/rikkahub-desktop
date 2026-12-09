@@ -23,10 +23,10 @@ describe("指令注册表:定义形状约束", () => {
 });
 
 describe("可用性矩阵解析(白名单缺省禁用)", () => {
-  test("对话模式(chat):/compact 与八个入口类可用", () => {
+  test("对话模式(chat):/compact 与六个入口类可用(/mcp、/skill 随拓展页下线)", () => {
     const commands = resolveAvailableCommands("chat");
     expect(commands[0]).toEqual({ name: "compact", hasArgument: true, executionTarget: "server", source: "app", invocation: "compact" });
-    expect(commands.slice(1).map((c) => c.name)).toEqual(["new", "fork", "name", "model", "thinking", "mcp", "skill", "settings"]);
+    expect(commands.slice(1).map((c) => c.name)).toEqual(["new", "fork", "name", "model", "thinking", "settings"]);
     for (const command of commands.slice(1)) expect(command).toMatchObject({ hasArgument: false, executionTarget: "client", source: "app" });
   });
 

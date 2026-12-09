@@ -73,6 +73,34 @@ export function invalidateReportedSkillDiagnostics(): void {
   reportedDiagnostics.clear();
 }
 
+// ---- 自动压缩阈值(需求:上下文用满 80% 就压,别等溢出) ----
+
+/** 触发点:上下文用满 (1 - 该比例) 即压缩。0.2 = 80% 触发。 */
+export const AUTO_COMPACT_RESERVE_RATIO = 0.2;
+/** 小窗口兜底:32K 窗口按 20% 只留 6.5K,压完聊不了两轮又要压。保证至少留这么多,
+ *  代价是小模型触发点会早于 80%(32K → 87.5% 才触发的那套旧行为彻底反过来了)。 */
+const MIN_CONTEXT_HEADROOM_TOKENS = 4096;
+
+/**
+ * 上下文窗口 → pi 的 reserveTokens。
+ *
+ * pi 的自动压缩判据是 `contextTokens > contextWindow - reserveTokens`(vendor
+ * compaction.ts shouldCompact),默认 reserveTokens=16384——128K 窗口要到约 87% 才动,
+ * 200K 窗口到 92%,这不是我们要的"80% 红线"。把 reserveTokens 钉成窗口的 20% 后,
+ * 触发点就从"离溢出还剩多少"变成了"用量百分比",各窗口一致。
+ *
+ * 返回 undefined = 不认识窗口(模型未登记 models.dev),交给 pi 默认值,不瞎猜。
+ */
+export function autoCompactReserveTokens(contextWindow: number | null | undefined): number | undefined {
+  if (typeof contextWindow !== "number" || !Number.isFinite(contextWindow) || contextWindow <= 0) {
+    return undefined;
+  }
+  const ratioReserve = Math.floor(contextWindow * AUTO_COMPACT_RESERVE_RATIO);
+  // 窗口很小时(<=8K)20% 不到 4K,min 后取上限,保证压完还有可对话的余量。
+  const headroom = Math.min(ratioReserve, contextWindow - MIN_CONTEXT_HEADROOM_TOKENS);
+  return Math.max(1024, headroom);
+}
+
 // ---- 装配入口 ----
 
 /** 每轮生成装配一次(与 createAgentSession 一次一会话同频)。 */
@@ -92,12 +120,16 @@ export async function createPiSessionResources(options: {
    *  MANUAL_COMPACT_KEEP_RECENT_TOKENS(门槛/保留都调低,rationale 见 runner.ts 常量);
    *  不传 = pi 默认 20000(生成会话的 threshold/overflow 自动压缩用)。 */
   compactionKeepRecentTokens?: number;
+  /** 本会话模型的上下文窗口(授权里的真实值)。传入后自动压缩的触发点被钉到"用满 80%",
+   *  不传 = pi 默认 reserveTokens 16384(128K 窗口下约 87% 才触发,小窗口则更晚)。
+   *  见 autoCompactReserveTokens。 */
+  compactionContextWindow?: number | null;
   /** 技能加载诊断的上报出口(生产 = host.report)。 */
   report?: (report: EngineErrorReport) => void;
   /** 本会话是否预热提示缓存(授权的 promptCache.warming)。不传 = 不预热(压缩用的一次性会话)。 */
   cacheWarming?: boolean;
 }): Promise<PiSessionResources> {
-  const { cwd, root, instructions, plugins = [], appToolNames = [], approvePluginTool, compactionKeepRecentTokens, report, cacheWarming = false } =
+  const { cwd, root, instructions, plugins = [], appToolNames = [], approvePluginTool, compactionKeepRecentTokens, compactionContextWindow, report, cacheWarming = false } =
     options;
   // inMemory:零文件 I/O(不读不写任何 settings.json);projectTrusted:false 是给
   // resource-loader 的发现逻辑看的(.pi/SYSTEM.md 门控)。压缩面 P5 接管:threshold/
@@ -114,10 +146,14 @@ export async function createPiSessionResources(options: {
   // enableInstallTelemetry:false:SDK 路径下它只决定 pi 的归属头(client-identity.ts:关闭则
   // attribution 为 null,OpenRouter/NVIDIA/opencode 不再收到 pi 的归属头);pi 的版本 ping
   // 只在 CLI 交互模式跑,与我们无关。
+  // 自动压缩触发点按窗口百分比钉死(见 autoCompactReserveTokens 头注);
+  // 窗口未知时不传,落到 pi 默认 16384——宁可晚压,不要按猜测的窗口提前压。
+  const autoReserveTokens = autoCompactReserveTokens(compactionContextWindow);
   const settingsManager = SettingsManager.inMemory(
     {
       compaction: {
         enabled: true,
+        ...(autoReserveTokens != null ? { reserveTokens: autoReserveTokens } : {}),
         ...(compactionKeepRecentTokens != null ? { keepRecentTokens: compactionKeepRecentTokens } : {}),
       },
       thinkingBudgets: { ...PI_THINKING_BUDGETS },

@@ -132,6 +132,9 @@ export function createPiDriver(host: EngineHost): EngineDriver {
           plugins: input.plugins,
           appToolNames: input.tools.map((tool) => tool.name),
           approvePluginTool,
+          // 自动压缩触发点 = 用满 80% 上下文(见 resources.autoCompactReserveTokens)。
+          // 窗口来自本轮授权(models.dev 真实值),拿不到时传 null 落 pi 默认。
+          compactionContextWindow: input.model.limits.contextWindow,
           report,
           cacheWarming: input.model.promptCache.warming,
         }),

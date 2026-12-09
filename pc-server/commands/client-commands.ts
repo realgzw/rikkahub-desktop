@@ -3,6 +3,7 @@
 // 叶子模块:零依赖,web-ui 运行时引用。注册表(registry.ts)里 executionTarget 为 client 的行与这份名单一一对应,
 // 前端执行器表(web-ui lib/client-commands.ts)按它建;两端各有一条测试锁住「注册了没接执行器」。
 
-export const CLIENT_COMMAND_NAMES = ["new", "fork", "name", "model", "thinking", "mcp", "skill", "settings"] as const;
+// 内网专用:已删 mcp / skill 两条(/mcp、/skill 打开的拓展页签已随类别表一起下线)。
+export const CLIENT_COMMAND_NAMES = ["new", "fork", "name", "model", "thinking", "settings"] as const;
 
 export type ClientCommandName = (typeof CLIENT_COMMAND_NAMES)[number];

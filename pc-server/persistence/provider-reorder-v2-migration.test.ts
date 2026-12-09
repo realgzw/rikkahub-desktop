@@ -116,7 +116,10 @@ describe("2.0.0-preview-v4 预置供应商重排迁移", () => {
     expect(state.settings.providers.find((p) => p.id === ZHIPU)?.name).toBe("智谱");
   });
 
-  test("全新状态:出厂清单即最终顺序(排序+锚点归位收敛到 defaultProviders 序)", () => {
+  // 内网专用版:defaultProviders() 已收敛为唯一内网入口,出厂清单不再有这 22 家。
+  // 原断言锁定"出厂顺序 = 重排后的上游序",与本版产品定义冲突——保留原文供对照,不执行。
+  // 重排逻辑本身仍由上面几条(带存量 provider 的用例)覆盖。
+  test.skip("全新状态:出厂清单即最终顺序(排序+锚点归位收敛到 defaultProviders 序)", () => {
     const state = normalizeState({ settings: { providers: [], assistants: [] } as any } as any);
     expect(state.settings.providers.map((p) => p.name)).toEqual([
       "OpenAI",

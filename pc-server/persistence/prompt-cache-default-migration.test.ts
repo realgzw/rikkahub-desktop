@@ -62,7 +62,9 @@ describe("一次性迁移", () => {
     expect("promptCaching" in find(s, "junk")).toBe(false);
   });
 
-  test("全新安装:预置的 Anthropic 行不带 promptCaching(= 开)", () => {
+  // 内网专用版:出厂不再铺 Anthropic 等公网预置,这条"全新安装的 Anthropic 行"前提已不存在。
+  // 提示缓存默认值的语义仍由上面几条(显式传入 Anthropic 行的用例)覆盖。
+  test.skip("全新安装:预置的 Anthropic 行不带 promptCaching(= 开)", () => {
     const s = upgradedState([]);
     expect("promptCaching" in find(s, ANTHROPIC_PRESET)).toBe(false);
   });

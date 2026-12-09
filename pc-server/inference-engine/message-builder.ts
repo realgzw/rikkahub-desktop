@@ -4,7 +4,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import type { ApiMessage, Assistant, JsonValue, Message, MessagePart, Model, Provider, ToolOutputEntry } from "../foundation/types";
-import { id, isRecord, parseDataUrl } from "../foundation/utils";
+import { estimateTokens, id, isRecord, parseDataUrl } from "../foundation/utils";
 import {
   ARK_SEED2_EFFORT_BY_LEVEL,
   budgetTokensFor,
@@ -60,6 +60,81 @@ ${content}
 }
 
 
+// ── 附件文本注入预算:防"单条附件撐爆上下文窗口" ────────────────────
+// 实测样本(一个 17 个工作表的经营预测表,6.9MB / 21 段 / 213,678 字符):
+//   真实 token 171,825(llama.cpp 实测,1.24 字符/token)
+//   宿主 estimateTokens   87,711  → 低估 1.96x
+//   pi 内部 chars/4        53,420  → 低估 3.22x
+// 后果:pi 判定"5.3 万 ≪ 10.5 万阈值"→ 不压缩;请求直发 llama.cpp 被拒
+// (131% 窗口),用户只看到"超出模型最大上下文窗口",无从判断是附件太大。
+// 因此在注入点硬钳制:附件合计 ≤ 窗口 55%(真实 token 口径),留 45% 给
+// 系统提示/工具定义/历史/回复——pi 的 agent 系统提示本身就占 1~2 万。
+export const DOCUMENT_CONTEXT_BUDGET_RATIO = 0.55;
+/** estimateTokens 对中文表格类文本低估约 2 倍,预算按此折回(取保守值)。 */
+export const DOCUMENT_ESTIMATE_SAFETY_FACTOR = 2;
+/** 宿主侧兜底窗口。内网入口 n_ctx 实测 131072(models.dev 不收录自建模型)。 */
+export const DEFAULT_DOCUMENT_CONTEXT_WINDOW = 131_072;
+
+
+/** 附件(合计)可用的"估算 token"预算。 */
+function documentEstimatedBudget(contextWindow: number) {
+  return (contextWindow * DOCUMENT_CONTEXT_BUDGET_RATIO) / DOCUMENT_ESTIMATE_SAFETY_FACTOR;
+}
+
+
+/**
+ * 按预算比例截断附件文本。截断点尽量落在行边界(不把一行表格劈两半),
+ * 并在末尾留说明,让模型知道拿到的不是全文、可再要剩余部分。
+ * keepRatio >= 1 时原样返回(零拷贝)。
+ */
+export function clampDocumentText(text: string, keepRatio: number) {
+  if (!text || keepRatio >= 1) return { text, truncated: false };
+  const keepChars = Math.max(1, Math.floor(text.length * keepRatio));
+  const lineCut = text.lastIndexOf("\n", keepChars);
+  const head = text.slice(0, lineCut > keepChars * 0.8 ? lineCut : keepChars);
+  const tail = text.slice(head.length);
+  const pct = Math.round((head.length / text.length) * 100);
+
+  // 列出被截掉的工作表:让用户/模型知道有哪些表没进来,可以点名要。
+  // xlsx 分段标题固定形如 "## Sheet: 表名 · 第2-201行 / 共331行"。
+  const sheetNameRe = /^## Sheet: (.+?) · 第/gm;
+  const keptSheets = new Set([...head.matchAll(sheetNameRe)].map((m) => m[1].trim()));
+  const droppedSheets = [...new Set([...tail.matchAll(sheetNameRe)].map((m) => m[1].trim()))].filter(
+    (name) => !keptSheets.has(name),
+  );
+
+  const hint = droppedSheets.length
+    ? `[未包含的工作表:${droppedSheets.join("、")}。如需分析,请将这些工作表单独导出后上传。]`
+    : `[截断点落在当前工作表中间,其后的行未包含。如需分析,请把该表拆小后上传。]`;
+
+  // 提示放开头而非末尾:实测模型对长内容末尾的说明基本无视(直接宣称"看完了"),
+  // 放最前面才能让它带着"这是部分内容"的前提读正文。
+  const notice =
+    `[文件已截断] 该文件共 ${text.length.toLocaleString()} 字符,以下仅为前 ${pct}%` +
+    `(${head.length.toLocaleString()} 字符)。回答时须说明只看到了部分内容、还有哪些未提供。`;
+
+  return { text: `${notice}\n\n${head}\n\n${hint}`, truncated: true };
+}
+
+
+/**
+ * 一条消息里所有附件的统一保留比例:按总量分配,避免"多个大附件各自占满预算"。
+ * 读文只发生在有 document part 时,且 extracted.txt 走本地旁车(量级 10^5 字符)。
+ */
+function documentKeepRatio(parts: unknown[], contextWindow: number) {
+  const budget = documentEstimatedBudget(contextWindow);
+  let total = 0;
+  for (const part of parts) {
+    if (!isRecord(part) || part.type !== "document") continue;
+    const entry = fileEntryFromApiUrl(String(part.url ?? ""));
+    const text = entry ? readExtractedTextSync(entry).trim() : "";
+    if (text) total += estimateTokens(text);
+  }
+  if (total === 0 || total <= budget) return 1;
+  return budget / total;
+}
+
+
 // issue6:对齐安卓 DocumentAsPromptTransformer(add(0, prompt))——文档全文排在消息
 // parts 最前、用户问题在后。Gemini 等长上下文模型对"长内容在前、指令在后"敏感
 // (Google 官方长上下文指引),问题在前会显著降低模型对长文档中后段的利用率,
@@ -70,10 +145,17 @@ export function documentPartsFirst<T>(parts: T[]): T[] {
   return [...parts.filter(isDoc), ...parts.filter((p) => !isDoc(p))];
 }
 
-export function contentPartsForApi(parts: MessagePart[], targetModel?: Model) {
+export function contentPartsForApi(
+  parts: MessagePart[],
+  targetModel?: Model,
+  contextWindow: number = DEFAULT_DOCUMENT_CONTEXT_WINDOW,
+) {
   const stripImageForOcr = targetModel ? !supportsInputModality(targetModel, "IMAGE") : false;
+  const ordered = documentPartsFirst(parts);
+  // 本消息所有附件共用一份预算(先算总量,再统一按比例截断)。
+  const keepRatio = documentKeepRatio(ordered, contextWindow);
   const result: any[] = [];
-  for (const part of documentPartsFirst(parts)) {
+  for (const part of ordered) {
     if (!isRecord(part)) continue;
     if (part.type === "text") {
       const text = String(part.text ?? "");
@@ -106,10 +188,12 @@ export function contentPartsForApi(parts: MessagePart[], targetModel?: Model) {
       // 会把整个后端阻塞数秒,其他会话的流式一起冻结)。
       const extractedText = entry ? readExtractedTextSync(entry).trim() : "";
       if (!extractedText && entry) ensureExtractedTextAsync(entry);
+      // 超预算的附件在此截断(见 clampDocumentText),避免撑爆窗口。
+      const clamped = clampDocumentText(extractedText, keepRatio);
       result.push({
         type: "text",
-        text: extractedText
-          ? documentPromptText(fileName, extractedText)
+        text: clamped.text
+          ? documentPromptText(fileName, clamped.text)
           : fallbackDocumentText({ fileName, url, entry: entry ?? null }),
       });
     } else if (part.type === "audio" || part.type === "video") {
@@ -178,8 +262,13 @@ export function claudeContentBlocks(content: any) {
 }
 
 
-export function claudeBlocksFromUiParts(parts: ToolOutputEntry[]) {
+export function claudeBlocksFromUiParts(
+  parts: ToolOutputEntry[],
+  contextWindow: number = DEFAULT_DOCUMENT_CONTEXT_WINDOW,
+) {
   const blocks: any[] = [];
+  // 与 contentPartsForApi 同一套预算:本批附件合计超出窗口即按比例截断。
+  const keepRatio = documentKeepRatio(parts, contextWindow);
   for (const part of parts as unknown as Array<Record<string, JsonValue>>) {
     if (!isRecord(part)) continue;
     if (part.type === "text") {
@@ -203,10 +292,11 @@ export function claudeBlocksFromUiParts(parts: ToolOutputEntry[]) {
       // 3-4:同上,只读缓存+后台补抽。
       const extractedText = entry ? readExtractedTextSync(entry).trim() : "";
       if (!extractedText && entry) ensureExtractedTextAsync(entry);
+      const clamped = clampDocumentText(extractedText, keepRatio);
       blocks.push({
         type: "text",
-        text: extractedText
-          ? documentPromptText(fileName, extractedText)
+        text: clamped.text
+          ? documentPromptText(fileName, clamped.text)
           : fallbackDocumentText({ fileName, url, entry: entry ?? null }),
       });
     }

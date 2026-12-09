@@ -193,7 +193,20 @@ describe("安卓独有字段透传(产品决策②)", () => {
     } finally {
       proc.kill();
       await proc.exited;
-      rmSync(dataDir, { recursive: true, force: true });
+      // Windows 上进程退出后文件句柄未必立刻释放(SQLite WAL / 日志句柄异步关闭),直接 rm 会 EBUSY。
+      // 这是清理动作,与断言无关:重试几次,仍失败就留着临时目录,不让 teardown 把测试判红。
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          rmSync(dataDir, { recursive: true, force: true });
+          break;
+        } catch {
+          if (attempt === 4) {
+            console.warn(`[android-passthrough] 临时目录未能清理(Windows 句柄未释放): ${dataDir}`);
+            break;
+          }
+          await Bun.sleep(200);
+        }
+      }
     }
   }, 60_000);
 });

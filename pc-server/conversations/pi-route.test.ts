@@ -396,7 +396,7 @@ export default function (pi) {
     };
     expect(listed.commands.map((command) => `${command.source} /${command.invocation}`)).toEqual([
       "app /compact",
-      ...["new", "fork", "name", "model", "thinking", "mcp", "skill", "settings"].map((name) => `app /${name}`),
+      ...["new", "fork", "name", "model", "thinking", "settings"].map((name) => `app /${name}`),
       "plugin:dev:cmd-plugin /compact:cmd-plugin",
       "plugin:dev:cmd-plugin /todos",
       "plugin:dev:cmd-plugin /again",
@@ -491,7 +491,7 @@ export default function (pi) {
       const body = (await (await handleCommandRoutes(new Request(url), url, "commands"))!.json()) as { commands: Array<{ source: string; invocation: string }> };
       return body.commands.map((command) => `${command.source} /${command.invocation}`);
     };
-    const general = ["compact", "new", "fork", "name", "model", "thinking", "mcp", "skill", "settings"].map((name) => `app /${name}`);
+    const general = ["compact", "new", "fork", "name", "model", "thinking", "settings"].map((name) => `app /${name}`);
     const stored = () => conversations.countPcConversations(conversations.getConversationsDb()!);
     const before = stored();
 

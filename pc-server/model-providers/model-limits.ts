@@ -209,7 +209,29 @@ export function lookupModelLimit(
 
 /** 上下文窗口(统计行分母 + pi 自动压缩阈值)。查不到 null。 */
 export function contextWindowFor(catalog: ModelCatalog | null, provider: Provider, modelId: string): number | null {
+  // 自建部署先查本地登记表:models.dev 不收录内网模型,走目录只会拿到 null,
+  // 前端用量环没有分母、pi 自动压缩退回默认阈值(与实测窗口不符,80% 就落不实)。
+  const selfHosted = selfHostedContextWindow(modelId);
+  if (selfHosted != null) return selfHosted;
   return lookupModelLimit(catalog, hostOfProvider(provider), modelId, "context");
+}
+
+/**
+ * 内网自建模型的窗口登记表(按 modelId 小写归一)。
+ *
+ * 数值来源是服务端自身:`curl -H "Authorization: Bearer <key>" http://<host>:8080/props`
+ * 的 `default_generation_settings.n_ctx`,不是猜的。llama.cpp 换 `-c` 参数启动后要同步改这里,
+ * 否则 80% 触发点会跟着算错。
+ * 与 model-providers/index.ts 的 INTERNAL_CONTEXT_WINDOW 是同一个数——那常量用于构造模型行,
+ * 这里用于查表;两处分开写是为了避免 model-limits ←→ index 的循环引用。
+ */
+const SELF_HOSTED_CONTEXT_WINDOWS: Record<string, number> = {
+  "qwen4-35b-a3b-ud-q5_k_xl": 131_072,
+};
+
+export function selfHostedContextWindow(modelId: string): number | null {
+  const key = modelId.trim().toLowerCase();
+  return SELF_HOSTED_CONTEXT_WINDOWS[key] ?? null;
 }
 
 /** 模型真实输出上限。**方言登记优先于目录**——登记表是一手文档实证,目录是社区聚合

@@ -7,7 +7,7 @@ import {
   applyModelRequestHeaders,
   applyRequestHeaders,
   builtinProviderRank,
-  defaultProviders,
+  legacyBuiltinProviders,
   inferInputModalities,
   inferModelAbilities,
   placeOAuthProvidersAfterAnchors,
@@ -86,7 +86,7 @@ describe("inferModelAbilities", () => {
 
 describe("预置供应商(对齐 APP)", () => {
   it("MiniMax(Claude 形)/ MIMO(OpenAI 形)在册,base 与 APP 一致;MaruCode 赞助商不移植", () => {
-    const byId = new Map(defaultProviders().map((p) => [p.id, p]));
+    const byId = new Map(legacyBuiltinProviders().map((p) => [p.id, p]));
     const minimax = byId.get("b4deabea-20fb-4101-a74c-65679c7e4754");
     expect(minimax?.name).toBe("MiniMax");
     expect(minimax?.type).toBe("claude");
@@ -103,20 +103,20 @@ describe("预置供应商(对齐 APP)", () => {
   });
 
   it("腾讯混元出厂 baseUrl 已迁 TokenHub(APP 2.5.5 对齐;Anthropic 兼容口=同 base /v1/messages)", () => {
-    const hunyuan = defaultProviders().find((p) => p.id === "ef5d149b-8e34-404b-818c-6ec242e5c3c5");
+    const hunyuan = legacyBuiltinProviders().find((p) => p.id === "ef5d149b-8e34-404b-818c-6ec242e5c3c5");
     expect(hunyuan?.baseUrl).toBe("https://tokenhub.tencentmaas.com/v1");
   });
 
   it("RikkaHub 已下架:不在默认集,在 SUNSET 集(存量子清理只删未配 key 的)", () => {
     const RID = "a8d2d463-e8c0-41f2-b89e-f5eb8e716cce";
-    expect(defaultProviders().some((p) => p.id === RID)).toBe(false);
+    expect(legacyBuiltinProviders().some((p) => p.id === RID)).toBe(false);
     expect(SUNSET_PROVIDER_IDS.has(RID)).toBe(true);
     // 下架后不再参与内置排序(回 MAX_SAFE_INTEGER,沉到自定义区)。
     expect(builtinProviderRank({ id: RID } as any)).toBe(Number.MAX_SAFE_INTEGER);
   });
 
   it("SUNSET 集合不残留在默认供应商里", () => {
-    const ids = new Set(defaultProviders().map((p) => p.id));
+    const ids = new Set(legacyBuiltinProviders().map((p) => p.id));
     for (const sunsetId of SUNSET_PROVIDER_IDS) {
       expect(ids.has(sunsetId)).toBe(false);
     }
@@ -237,7 +237,7 @@ describe("供应商级自定义请求头(三层链)", () => {
 
 describe("订阅预置行(§6.1 贴同家 API)+ flow 元数据", () => {
   it("Claude 订阅紧跟 Anthropic 预置,且 anthropic flow chatCapable:false(仅工作区,§6 决策②)", () => {
-    const providers = defaultProviders();
+    const providers = legacyBuiltinProviders();
     const anchor = providers.findIndex((p) => p.id === "b2c7e1a4-9f3d-4a6e-8c1b-5d7f9e2a3b14");
     const claudeSub = providers[anchor + 1];
     expect(claudeSub?.id).toBe("d4f86913-80d5-45e4-84ea-3e652ac63cda");
@@ -254,7 +254,7 @@ describe("订阅预置行(§6.1 贴同家 API)+ flow 元数据", () => {
   it("OpenAI 两轨订阅链式锚定:ChatGPT(新版)贴 OpenAI,Codex 贴 ChatGPT(新版)——归位幂等不震荡", () => {
     // 锚点表是链式(Codex 锚的不是 OpenAI 而是 ChatGPT 新行):若两行都直接锚 OpenAI,
     // placeOAuthProvidersAfterAnchors 的邻位短路会互相争位。这里锁出厂序 + 乱序重排后的收敛序。
-    const providers = defaultProviders();
+    const providers = legacyBuiltinProviders();
     const openai = providers.findIndex((p) => p.id === "1eeea727-9ee5-4cae-93e6-6fb01a4d051e");
     expect(providers[openai + 1]?.id).toBe(OAUTH_PROVIDER_IDS["openai-chatgpt"]);
     expect(providers[openai + 2]?.id).toBe(OAUTH_PROVIDER_IDS["openai-codex"]);

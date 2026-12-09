@@ -12,6 +12,9 @@ import type { StoredFile, XmlToken } from "../foundation/types";
 type MupdfModule = typeof import("mupdf");
 import { dataDir, filesDir } from "../foundation/paths";
 import { ZipFileReader, withZipFile } from "./zip-file";
+// xlsx 解析器独立成文件(见 files/xlsx.ts 头注):它要读 sharedStrings/styles/
+// workbook/rels 四类 XML 再拼分段 markdown,塞进本文件会让本就 800+ 行的解析模块更难读。
+import { extractXlsxText } from "./xlsx";
 
 // mupdf-wasm.wasm 通过 `with { type: "file" }` 让 bun build --compile 把这个 9.6MB 的
 // wasm 二进制嵌进单 exe。运行时通过 readFileSync(mupdfWasmPath) 读出字节,塞进 mupdf 暴露
@@ -114,6 +117,7 @@ export function isExtractableDocument(entry: Pick<StoredFile, "fileName" | "mime
     mimeValue === "application/pdf" || name.endsWith(".pdf") ||
     mimeValue === "application/epub+zip" || name.endsWith(".epub") ||
     mimeValue === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || name.endsWith(".docx") ||
+    mimeValue === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" || name.endsWith(".xlsx") ||
     mimeValue === "application/vnd.openxmlformats-officedocument.presentationml.presentation" || name.endsWith(".pptx") ||
     mimeValue.startsWith("text/") || TEXT_LIKE_FILE_RE.test(name)
   );
@@ -457,6 +461,16 @@ export async function extractStoredFileText(
       return await extractPdfText(entry.path, onPdfProgress);
     } catch (err) {
       console.warn(`[document] PDF extract failed for ${entry.fileName}:`, err);
+      return "";
+    }
+  }
+  // xlsx 单列一支而非并入 extractNonPdfText:它要接 onPdfProgress 上报逐 sheet 进度
+  // (大工作簿的 sheet 级进度足以让前端进度圈有反馈),而后者签名里没有进度通道。
+  if (mimeValue === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" || name.endsWith(".xlsx")) {
+    try {
+      return extractXlsxText(entry.path, onPdfProgress);
+    } catch (err) {
+      console.warn(`[document] XLSX extract failed for ${entry.fileName}:`, err);
       return "";
     }
   }
