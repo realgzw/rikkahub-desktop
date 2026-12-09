@@ -21,6 +21,10 @@ export function getActualServingPort(): number | undefined { return actualServin
 // 此前所有不带显式 UA 的出站请求发的是 Bun 运行时默认 "Bun/<version>",上游把客户端认成
 // 命令行脚本而非应用。改为品牌 UA。
 //
+// 内网专用版把品牌从上游的 RikkaHub-Desktop 换成 Intranet-AI-Tool:这个头会发给单位内部的
+// 模型网关,自报一个外部开源产品的名字既对不上台账,也容易让网关侧的风控/审计认错来源。
+// 只用 ASCII(HTTP 头不允许中文,直接塞「内网专用AI工具」会被 fetch 拒绝)。
+//
 // 为什么惰性解析而不在模块顶层算:APP_VERSION 单源在 updates/index.ts,而后者顶层
 // import 本模块(fetchWithTimeout)。net 顶层若急切引用 APP_VERSION,会撞上 ESM 循环的
 // TDZ(updates 模块体先跑→触发 net 顶层→APP_VERSION 尚未初始化)。惰性 getter 首次被调
@@ -28,7 +32,7 @@ export function getActualServingPort(): number | undefined { return actualServin
 import { APP_VERSION } from "../updates/index";
 let cachedDefaultUserAgent: string | undefined;
 export function getDefaultUserAgent(): string {
-  return (cachedDefaultUserAgent ??= `RikkaHub-Desktop/${APP_VERSION}`);
+  return (cachedDefaultUserAgent ??= `Intranet-AI-Tool/${APP_VERSION}`);
 }
 
 /** 生效 UA:用户在 设置 → 网络 → 端口与请求 配了自定义 UA 用它(去空白),否则品牌默认。对齐安卓
@@ -327,7 +331,7 @@ export function installProxyFetchInterceptor(getProxyConfig: () => ProxyConfig):
     //      上游/中间层若对 SSE 启用块压缩,解压端须攒满压缩块才能吐明文,逐事件 flush 失效。
     //      SSE 语义上就不该压缩,对声明 Accept: text/event-stream 的请求显式要求 identity。
     //   2. User-Agent(台账 §7.3)——不带显式 UA 的请求发的是 Bun 默认 "Bun/<version>",上游
-    //      把客户端认成脚本而非应用。注入生效 UA(自定义优先,否则品牌默认 RikkaHub-Desktop/
+    //      把客户端认成脚本而非应用。注入生效 UA(自定义优先,否则品牌默认 Intranet-AI-Tool/
     //      <version>)。对齐安卓:请求已自带 UA 不覆盖(某些上游对特定 UA 敏感),空设置回落默认。
     const isRequestObject = input instanceof Request;
     if (!isRequestObject) {

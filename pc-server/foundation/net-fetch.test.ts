@@ -110,9 +110,9 @@ describe("fetch 拦截器:SSE 请求禁用压缩协商", () => {
 describe("fetch 拦截器:User-Agent 注入(§7.3)", () => {
   const install = (cfg: ProxyConfig) => installProxyFetchInterceptor(() => cfg);
 
-  test("品牌默认 UA = RikkaHub-Desktop/<APP_VERSION>", () => {
+  test("品牌默认 UA = Intranet-AI-Tool/<APP_VERSION>", () => {
     const DEFAULT_USER_AGENT = getDefaultUserAgent();
-    expect(DEFAULT_USER_AGENT).toBe(`RikkaHub-Desktop/${APP_VERSION}`);
+    expect(DEFAULT_USER_AGENT).toBe(`Intranet-AI-Tool/${APP_VERSION}`);
     expect(resolveUserAgent(undefined)).toBe(DEFAULT_USER_AGENT);
     expect(resolveUserAgent({ userAgent: "" } as ProxyConfig)).toBe(DEFAULT_USER_AGENT);
     expect(resolveUserAgent({ userAgent: "  " } as ProxyConfig)).toBe(DEFAULT_USER_AGENT);

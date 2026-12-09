@@ -145,7 +145,7 @@ describe("缓存预热经编排器", () => {
       for (const warm of upstream.warms()) expect(headersOf(warm.headers)).toEqual(headersOf(first!.headers));
       expect(first!.headers["x-api-key"]).toBe("sk-route");
       expect(first!.headers["x-session-id"]).toBe(conversation.id);
-      expect(String(first!.headers["user-agent"])).toContain("RikkaHub-Desktop/");
+      expect(String(first!.headers["user-agent"])).toContain("Intranet-AI-Tool/");
     } finally {
       errBumps.mockRestore();
     }
