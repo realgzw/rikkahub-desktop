@@ -15,6 +15,10 @@ import { ZipFileReader, withZipFile } from "./zip-file";
 // xlsx 解析器独立成文件(见 files/xlsx.ts 头注):它要读 sharedStrings/styles/
 // workbook/rels 四类 XML 再拼分段 markdown,塞进本文件会让本就 800+ 行的解析模块更难读。
 import { extractXlsxText } from "./xlsx";
+// 老 Office(.doc/.xls/.ppt/.wps/.et)是 OLE2 复合文档,与 zip 家族完全不同的容器,
+// 解析器自成一套(ole.ts 容器 + legacy-office/legacy-xls 记录级解析),不并在本文件里。
+import { extractLegacyPptTextAsync, extractLegacyWordText } from "./legacy-office";
+import { extractLegacyXlsText } from "./legacy-xls";
 
 // mupdf-wasm.wasm 通过 `with { type: "file" }` 让 bun build --compile 把这个 9.6MB 的
 // wasm 二进制嵌进单 exe。运行时通过 readFileSync(mupdfWasmPath) 读出字节,塞进 mupdf 暴露
@@ -108,6 +112,15 @@ export const MAX_EXTRACT_OUTPUT_CHARS = 100 * 1024 * 1024;
 /** 按扩展名识别"文本类"文件(mime 缺失/被 OS 污染时的兜底判定;提取分支与 fallback 文案共用)。 */
 export const TEXT_LIKE_FILE_RE = /\.(txt|md|markdown|csv|tsv|json|jsonl|yaml|yml|xml|html|htm|css|js|ts|tsx|jsx|py|java|kt|rs|go|c|cpp|h|hpp|cs|php|rb|sh|ps1|sql)$/i;
 
+// 老 Office(OLE2 复合文档)按容器内的流名分派:.wps 与 .doc 是同一种格式(正文在
+// WordDocument 流),.et 与 .xls 是同一种格式(工作表在 Workbook 流)。判定以扩展名
+// 为准而非 mime——WPS 写的 .wps/.et 在不同 Windows 上分别被登记成 application/kswps、
+// application/kset 或 application/octet-stream,靠 mime 认不稳。
+export const LEGACY_WORD_RE = /\.(doc|wps)$/i;
+export const LEGACY_PPT_RE = /\.(ppt)$/i;
+export const LEGACY_XLS_RE = /\.(xls|et)$/i;
+export const LEGACY_OFFICE_RE = /\.(doc|wps|ppt|xls|et)$/i;
+
 /** 专题4:是否属于"有全文提取阶段"的文档类型(图片/音视频没有)。上传响应与提取状态
  *  端点据此区分"解析中"与"无需解析",前端进度圆圈只对前者轮询。 */
 export function isExtractableDocument(entry: Pick<StoredFile, "fileName" | "mime">): boolean {
@@ -119,6 +132,7 @@ export function isExtractableDocument(entry: Pick<StoredFile, "fileName" | "mime
     mimeValue === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || name.endsWith(".docx") ||
     mimeValue === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" || name.endsWith(".xlsx") ||
     mimeValue === "application/vnd.openxmlformats-officedocument.presentationml.presentation" || name.endsWith(".pptx") ||
+    LEGACY_OFFICE_RE.test(name) ||
     mimeValue.startsWith("text/") || TEXT_LIKE_FILE_RE.test(name)
   );
 }
@@ -397,6 +411,14 @@ async function extractNonPdfText(entry: StoredFile): Promise<string> {
     if (mimeValue === "application/vnd.openxmlformats-officedocument.presentationml.presentation" || name.endsWith(".pptx")) {
       return await extractPptxText(entry.path);
     }
+    // 老 Office:OLE2 容器。.wps 与 .doc 同格式(WordDocument 流),共用解析器。
+    // .xls/.et 不在此处——它们要按 sheet 上报进度,由 extractStoredFileText 单独分派。
+    if (LEGACY_WORD_RE.test(name)) {
+      return extractLegacyWordText(entry.path);
+    }
+    if (LEGACY_PPT_RE.test(name)) {
+      return await extractLegacyPptTextAsync(entry.path);
+    }
     if (mimeValue.startsWith("text/") || TEXT_LIKE_FILE_RE.test(name)) {
       if (getStoredFileSize(entry) > MAX_TEXT_EXTRACT_BYTES) {
         // OOM guard: a >100 MB plain-text upload would balloon JS heap. Bail and let
@@ -471,6 +493,16 @@ export async function extractStoredFileText(
       return extractXlsxText(entry.path, onPdfProgress);
     } catch (err) {
       console.warn(`[document] XLSX extract failed for ${entry.fileName}:`, err);
+      return "";
+    }
+  }
+  // 老 Excel(.xls/.et)与 xlsx 同样按 sheet 上报进度——大工作簿单 sheet 解析可能要几秒,
+  // 没有进度的话前端进度圈一直停在 0,看起来像卡死。
+  if (LEGACY_XLS_RE.test(name)) {
+    try {
+      return extractLegacyXlsText(entry.path, onPdfProgress);
+    } catch (err) {
+      console.warn(`[document] legacy XLS extract failed for ${entry.fileName}:`, err);
       return "";
     }
   }

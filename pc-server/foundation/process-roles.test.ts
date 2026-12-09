@@ -17,12 +17,17 @@ const scratch = mkdtempSync(join(tmpdir(), "rkh-process-roles-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe("角色判定", () => {
-  test("角色参数紧跟入口;没有就是主程序", () => {
+  test("角色参数按形态认,不按固定位置认;没有就是主程序", () => {
     expect(resolveProcessLaunch(["bun", "server.ts", "--rikkahub-role=extract-worker"], {})).toEqual({ kind: "role", role: "extract-worker" });
     expect(resolveProcessLaunch(["bun", "B:/~BUN/root/rikkahub-pc.exe", "--rikkahub-role=engine-host"], {})).toEqual({ kind: "role", role: "engine-host" });
     expect(resolveProcessLaunch(["rikkahub-pc.exe"], {})).toEqual({ kind: "role", role: "server" });
     expect(resolveProcessLaunch(["bun", "server.ts", "--port", "17455", "--ui-shell", "--no-open"], {})).toEqual({ kind: "role", role: "server" });
-    expect(resolveProcessLaunch(["bun", "server.ts", "--dev", "--rikkahub-role=engine-host"], {})).toEqual({ kind: "role", role: "server" });
+    // 这条曾经期望 server(角色必须紧跟 argv[2])。改成按形态认的理由:argv 的前两位
+    // 在两种启动方式下不同——源码启动是 [bun, server.ts, flag],编译版 exe 是
+    // ["bun", 虚拟根, flag];固定位置一旦对不上,子进程就被当主程序,去抢数据目录锁
+    // 然后退出,现象是"文档提取全部失败"而不是报错。误判风险可忽略:角色标记是内部
+    // 约定,人不会手打。插件照抄参数那种场景由上面的 pi-cli 判定先行拦下。
+    expect(resolveProcessLaunch(["bun", "server.ts", "--dev", "--rikkahub-role=engine-host"], {})).toEqual({ kind: "role", role: "engine-host" });
   });
 
   test("不认识的角色单独报出来(运行期间程序文件被换成了别的版本)", () => {

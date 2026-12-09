@@ -29,6 +29,21 @@ const ALLOWED_DOCUMENT_MIMES = new Set([
   ...Object.values(ZIP_CONTAINER_MIME_BY_EXTENSION),
 ]);
 
+// OLE2 复合文档(.doc/.xls/.ppt/.wps/.et):magic bytes 只能证明"是 CFB 容器",
+// 具体是哪种文档由扩展名定——这五种格式的外壳完全相同,容器内部靠流名区分
+// (WordDocument / Workbook / PowerPoint Document),那属于后端 OLE 解析器的活。
+const OLE_CONTAINER_MIME = "application/x-cfb";
+
+const LEGACY_OLE_MIME_BY_EXTENSION: Record<string, string> = {
+  ".doc": "application/msword",
+  // WPS 文字/表格没有 IANA 标准类型,kswps/kset 是金山在 Windows 上注册的官方值。
+  // 具体值不影响后端解析(那边只认扩展名),但能让下游判断"这是个文档"。
+  ".wps": "application/kswps",
+  ".xls": "application/vnd.ms-excel",
+  ".et": "application/kset",
+  ".ppt": "application/vnd.ms-powerpoint",
+};
+
 function extensionOf(name: string) {
   const match = name.toLowerCase().match(/\.[^.]+$/);
   return match?.[0] ?? "";
@@ -42,8 +57,13 @@ export async function detectUploadFile(
   const detected = await fileTypeFromBuffer(buffer);
 
   // 无法识别 magic bytes → 文本文件 → 允许，强制 text/plain 防止 OS MIME 映射污染（如 .ts → video/mp2t）
-  if (!detected)
+  // 例外:扩展名是 OLE 家族(.doc/.xls/.ppt/.wps/.et)时按文档放行——文件头损坏的
+  // 老文档不该被当成文本塞给模型,交给后端解析器判空并走降级文案更诚实。
+  if (!detected) {
+    const legacy = LEGACY_OLE_MIME_BY_EXTENSION[extension];
+    if (legacy) return { allowed: true, mimeType: legacy };
     return { allowed: true, mimeType: DOCUMENT_MIME_BY_EXTENSION[extension] ?? "text/plain" };
+  }
 
   // 识别为图片 / 视频 / 音频 → 允许，使用 magic bytes 检测到的 MIME
   if (
@@ -56,6 +76,13 @@ export async function detectUploadFile(
 
   if (ALLOWED_DOCUMENT_MIMES.has(detected.mime)) {
     return { allowed: true, mimeType: detected.mime };
+  }
+  // OLE2 复合文档:容器类型认出来了,具体格式按扩展名。扩展名不在白名单的
+  // (如 .msi/.msg,同样是 CFB 容器)一律拒绝——不能因为"是复合文档"就放行。
+  if (detected.mime === OLE_CONTAINER_MIME) {
+    const legacyMime = LEGACY_OLE_MIME_BY_EXTENSION[extension];
+    if (legacyMime) return { allowed: true, mimeType: legacyMime };
+    return { allowed: false, mimeType: detected.mime };
   }
   // 专题4-issue修复:docx/pptx/epub 本质都是 zip 容器,file-type 只嗅探前 4100 字节。
   // 某些生成器(WPS、导出工具)把大条目(缩略图/自定义XML)排在包首,[Content_Types].xml

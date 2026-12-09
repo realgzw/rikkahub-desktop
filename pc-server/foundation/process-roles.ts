@@ -39,8 +39,14 @@ const PI_CLI_FLAGS = new Set(["--mode", "--extension", "--no-session", "--no-ext
 /** 先认 pi 命令行再启动:插件在宿主进程里照抄自己的启动参数再起一个时,参数里会带着角色标记。 */
 export function resolveProcessLaunch(argv: readonly string[], env: Readonly<Record<string, string | undefined>>): ProcessLaunch {
   if (env[PI_RUNNER_CONFIG_ENV] || argv.slice(1).some((arg) => PI_CLI_FLAGS.has(arg.split("=")[0]!))) return { kind: "pi-cli-relaunch" };
-  const declared = argv[2];
-  if (declared?.startsWith(ROLE_FLAG)) {
+  // 按值找而不是按位置取:角色标记的唯一形态就是 `--rikkahub-role=<role>`,扫一遍
+  // 参数没有歧义,却省掉了对 argv 布局的隐含假设。原先固定读 argv[2],而 argv 的
+  // 前两位在两种启动方式下不同——源码启动是 [bun, server.ts, flag],编译版 exe 是
+  // ["bun", 虚拟根路径, flag],由父进程传 [execPath, flag] 时仍是三位,但一旦
+  // 打包/启动方式变化(例如把 exe 当解释器用、或多带一个参数),位置就错开,子进程
+  // 会被当成主程序启动 —— 直接表现为"文档提取全部失败,还去抢数据目录锁"。
+  const declared = argv.slice(1).find((arg) => arg.startsWith(ROLE_FLAG));
+  if (declared) {
     const value = declared.slice(ROLE_FLAG.length);
     return (PROCESS_ROLES as readonly string[]).includes(value) ? { kind: "role", role: value as ProcessRole } : { kind: "unknown-role", value };
   }

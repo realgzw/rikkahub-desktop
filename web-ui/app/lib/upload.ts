@@ -14,11 +14,10 @@ import api from "~/services/api";
 import { useAppStore } from "~/stores";
 import type { UIMessagePart, UploadFilesResponseDto } from "~/types";
 
-// 专题4:只列真的有后端解析器的格式。老 Office(.doc/.xls/.ppt)此前也在清单里,
-// 但服务端从来没有它们的解析器——用户上传后模型只会拿到"无法提取"占位文案,
-// 等于诱导用户踩坑,一并移除(选择器筛掉;强行拖拽的会被 MIME 白名单拒绝并 toast)。
-// .xlsx 已由 pc-server/files/xlsx.ts 实现手写解析(sharedStrings + worksheets 分段),
-// 故重新加回;.xls(2003 二进制格式)仍无解析器,继续排除。
+// 专题4:只列真的有后端解析器的格式——用户上传后模型拿不到内容,等于诱导踩坑。
+// .xlsx 由 pc-server/files/xlsx.ts 手写解析;.doc/.xls/.ppt/.wps/.et 这批 97-2003
+// 二进制格式由 files/ole.ts + legacy-office.ts + legacy-xls.ts 解析(OLE2 复合文档,
+// .wps/.et 与 .doc/.xls 同容器同流名,共用解析器)。
 export const DOCUMENT_UPLOAD_ACCEPT = [
   ".txt",
   ".md",
@@ -30,8 +29,13 @@ export const DOCUMENT_UPLOAD_ACCEPT = [
   ".yml",
   ".pdf",
   ".docx",
+  ".doc",
   ".xlsx",
+  ".xls",
   ".pptx",
+  ".ppt",
+  ".wps",
+  ".et",
   ".epub",
   "application/epub+zip",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

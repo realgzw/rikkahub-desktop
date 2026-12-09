@@ -420,6 +420,88 @@ export const DEFAULT_DOCUMENT_CONTEXT_WINDOW = 131_072; // 内网模型 n_ctx
 
 ---
 
+### 2.x 文档格式补齐：.doc / .xls / .ppt / .wps / .et（发布前最后一项）
+
+**问题**：上一版只能读 pdf / docx / xlsx / pptx / epub 与纯文本。单位里的存量材料大量是 2003 格式，同事上传后模型只拿到「无法提取」占位符 —— 这是最容易在发布当天招来一堆"这软件读不了我的文件"的问题。
+
+**判断：手写，不引库**
+
+| 候选 | 结论 |
+|---|---|
+| SheetJS 社区版 | 能读 .xls，但历史上出过解析类 CVE；且我们只要文本+表格结构，不要公式引擎 |
+| `word-extractor` | 只覆盖 .doc，.ppt 仍缺 |
+| 通用 `officeparser` 类 | 不支持 .ppt（97-2003 二进制），覆盖不全 |
+
+真正的问题是没有可靠的纯 JS `.ppt` 解析库。好在五种格式**外壳是同一个东西**——OLE2 复合文档（CFBF），内部按流组织：Word 正文在 `WordDocument` 流、Excel 工作表在 `Workbook` 流、PPT 在 `PowerPoint Document` 流。所以只需要一个容器读取器 + 三个记录级解析器，与项目已有的 `zip-file.ts`（中央目录随机访问）同构。
+
+**实现（三个新文件，约 1400 行）**
+
+`files/ole.ts` — CFBF 容器
+- 512 字节头 → sector shift（512/4096）→ DIFAT（头部 109 项 + 扩展扇区链）→ FAT → 目录项。
+- 小流（< 4096 B）走 mini stream + mini FAT，其余走常规扇区链。
+- **自保三件套**：`visited` 集合去环、`maxSectors` 限链长、`readSector` 越界返空。损坏文件构造出 A→B→A 的扇区环是常事，不挡就是死循环。
+
+`files/legacy-office.ts` — Word 与 PowerPoint
+- Word：FIB 头取 `fWhichTblStm`（决定 Table 流是 `0Table` 还是 `1Table`）、`ccpText`、`fcClx/lcbClx`；Clx 跳过 Prc 取 PlcPcd；PlcPcd 把字符区间映射到字节偏移，每段带压缩标志（单字节 / UTF-16LE 双编码）。**中文文档基本都是 UTF-16 片段，不能从某个固定偏移抄字节**。
+- 域代码处理：`\x13` 代码 `\x14` 结果 `\x15` —— 代码段丢弃、结果段保留，否则正文里会冒出 `PAGE \* MERGEFORMAT` 这类东西。
+- PPT：记录树（recVer=0xF 为容器）。**必须按 `Slide` 容器分节，且整棵跳过 `MainMaster`/`Notes`/`Handout`**。实测踩坑：第一版全流扫文本，4 页中文讲稿被母版占位符 "Click to edit Master title style" 淹了。
+- 五个格式的流名都做了备选（`WordDocument`/`WpsDocument`、`PowerPoint Document`/`WpsPresentation`）。
+
+`files/legacy-xls.ts` — BIFF8
+- 记录流（4 字节头 + 数据）建索引；`BOUNDSHEET` 给出 sheet 名与该表 BOF 的流内偏移，按偏移定位。
+- **SST 跨 `CONTINUE` 的编码切换**是这里唯一的真坑：共享字符串表被切成主记录 + 若干 CONTINUE，字符串字符数组若正好被切断，新 CONTINUE 的**首字节会重新给出"单字节还是双字节"标志**。不处理这一步，中文全是乱码而数字英文正常 —— 最能蒙混过关的一类 bug，专门写了手工构造字节的单测锁住。
+- 数值三种存法：`NUMBER`(IEEE double)、`RK`(30 位有符号整数或 double 高位，bit0=×100)、`MULRK`(批量)。`RK` 还原用算术右移，否则负数会变成十亿级正数。
+- 日期：读 `XF` 的 `ifmt` + `FORMAT` 自定义格式串，命中日期格式才把序列值转成 `YYYY-MM-DD`（还处理了 1904 系统）。不转的话模型看到的是 `46037`。
+- 输出与 `xlsx.ts` 同格式：markdown 表格、200 行分段、重复表头、段前标 `[Sheet · 第 1-200 行 / 共 400 行]`。
+
+**分派与白名单**
+
+- `files/index.ts`：`LEGACY_WORD_RE` / `LEGACY_PPT_RE` / `LEGACY_XLS_RE` 三个正则驱动 `isExtractableDocument()` 与提取分支；`.xls` 单列一支，因为它要按 sheet 上报进度（大工作簿没进度会让前端进度圈停在 0，像卡死）。
+- 判定**以扩展名为准而非 MIME**：WPS 写的 `.wps/.et` 在不同 Windows 上被登记成 `application/kswps`、`application/kset` 或 `octet-stream`，靠 MIME 认不稳。
+- `web-ui/app/lib/upload-detect.ts`：`file-type` 对这三种格式一律只报 `application/x-cfb`（复合文档容器，无法再细分），所以按扩展名映射 MIME；`.msi`/`.msg` 同样是 CFB 但扩展名不在白名单，照旧拒绝。
+
+**测试固件**：`files/__fixtures__/` 放真实二进制（LibreOffice 生成的 MS Word 97 / Excel 97 / PowerPoint 97），不手工拼字节 —— 手工样本只能证明"我按自己的理解写了解析器"，真实文件才能证明"解析器理解的是这个格式"。`.wps`/`.et` 直接用同容器的 `.doc`/`.xls` 副本，验证扩展名分派。
+
+**Word 表格：行结束和单元格结束是同一个字符**
+
+`.doc` 里单元格结束和整行结束都是 `\x07`，只看单个字符分不出来。第一版一律转制表符，结果整张表被压成一行：
+
+```
+楼栋	设备数	异常数		一号楼	20	0		二号楼	16	2
+```
+
+行列关系全丢，模型读到的是"一串数字"。真实的规律是**连发**才算行结束（`cell\x07cell\x07\x07cell…`）。改成状态机：`\x07` 且上一个动作也是 `\x07` → 换行，否则制表符；尾随制表符由后置清理吃掉。现在输出是：
+
+```
+楼栋	设备数	异常数
+一号楼	20	0
+二号楼	16	2
+```
+
+**带壳运行时子进程全部起不来（最隐蔽的一个坑）**
+
+现象：解析器单测全绿、无壳直跑 sidecar 也全绿，但装好的程序里**每一种格式都提取失败**，日志只有 `reason=exit 5`。
+
+排查路径（每一步都排除了一个假设）：
+1. 手动跑 worker → 成功，0 退出码 → 不是解析器的问题。
+2. 用 `Bun.spawn` 复现 → 成功 → 不是 spawn 参数的问题。
+3. 加 `extract-fail.log` 看到 `exit 5` → 有了退出码，说明进程确实起过。
+4. 加 worker 侧日志 → 文件根本没生成 → worker 没进主体。
+5. 加子进程启动留痕 → 仍然没有 → 进程在执行 JS 之前就死了。
+6. 绕过壳、命令行直跑 sidecar → 一切正常 → **差异只在壳**。
+
+根因：Tauri 壳用 Job Object 管住 sidecar 的生死（壳退出则内核收割），但只设了 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`。Job 内的进程再 `CreateProcess` 时，若子进程带了 `CREATE_BREAKAWAY_FROM_JOB`（Bun 的 spawn 就带），系统直接返回 `ERROR_ACCESS_DENIED`(5) —— 而 job 不允许 breakaway。表现是"提取功能整体失效"，与格式、文件无关。
+
+修复：`LimitFlags` 补 `JOB_OBJECT_LIMIT_BREAKAWAY_OK`。代价是提取子进程会脱离 job（壳被杀时不被连带收割），但它是秒级短命进程，可接受。
+
+**教训**：解析器写得再对，壳里跑不起来等于零。这类"只在打包后复现"的故障，靠单测和无壳手测都发现不了 —— 必须有一条"装好的程序里真上传一次"的验收路径。
+
+**诊断日志的边界**
+
+排障期间给子进程加过"每次启动写一行"的留痕，被 `process-roles.test.ts` 当场拦下（该测试断言成功路径不许出现 `logs/` 目录）。这个约束是对的：日志是"出事才有"的黑匣子，成功路径留痕会让"logs 存在"这个信号失效。最终形态是**只在失败时落盘** `logs/extract-fail.log`（父侧：退出码 + stderr）与 worker 侧异常栈（子侧：release 版 stderr 被壳吃掉，只有这里拿得到完整栈）。
+
+---
+
 ## 三、环境与构建
 
 ### 依赖

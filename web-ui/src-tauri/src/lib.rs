@@ -455,7 +455,8 @@ fn bind_to_kill_on_close_job(child_pid: u32) {
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
         JobObjectExtendedLimitInformation, JOBOBJECT_BASIC_LIMIT_INFORMATION,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_ALL_ACCESS};
 
@@ -471,7 +472,14 @@ fn bind_to_kill_on_close_job(child_pid: u32) {
             }
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
                 BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
-                    LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                    // KILL_ON_JOB_CLOSE: the kernel reaps the sidecar when the shell dies.
+                    // BREAKAWAY_OK: without it, any child the sidecar tries to CreateProcess
+                    // with CREATE_BREAKAWAY_FROM_JOB gets ERROR_ACCESS_DENIED (5) — which is
+                    // exactly how the document-extraction worker used to die in packaged
+                    // builds. The worker is short-lived, so letting it escape the job is a
+                    // far smaller price than being unable to spawn at all.
+                    LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                        | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
                     ..Default::default()
                 },
                 ..Default::default()

@@ -12,8 +12,10 @@
 //
 // 纪律:本模块只管"怎么跑提取",解析器本体在 files/index.ts;不修改业务状态。
 
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import process from "node:process";
+import { dataDir } from "../foundation/paths";
 import { spawnSelf } from "../foundation/process-roles";
 import type { StoredFile } from "../foundation/types";
 import {
@@ -22,6 +24,32 @@ import {
   isExtractableDocument,
   writeExtractedTextSidecar,
 } from "./index";
+
+/**
+ * 把提取失败落到日志文件。
+ *
+ * 为什么必须有:release 版的 sidecar 是 windows 子系统进程,stdout 被壳进程吃掉
+ * (壳只在 `cargo tauri dev` 时转发),console.warn 在用户的机器上等于没写。结果是
+ * 用户反馈"这个文件读不了"时,现场一无所有——只能靠猜。这里按行追加,单行截断,
+ * 不做轮转(提取失败是低频事件)。
+ */
+function recordExtractionFailure(entry: StoredFile, reason: string, detail: string): void {
+  try {
+    const dir = join(dataDir, "logs");
+    mkdirSync(dir, { recursive: true });
+    const line = [
+      new Date().toISOString(),
+      `id=${entry.id}`,
+      `name=${entry.fileName}`,
+      `mime=${entry.mime}`,
+      `reason=${reason}`,
+      detail ? `detail=${detail.replace(/\s+/g, " ").slice(0, 800)}` : "",
+    ].filter(Boolean).join(" | ");
+    appendFileSync(join(dir, "extract-fail.log"), `${line}\n`, "utf8");
+  } catch {
+    // 诊断日志写不进去不能反过来影响提取流程。
+  }
+}
 
 export type ExtractionState = "pending" | "done" | "empty" | "failed" | "none";
 
@@ -171,11 +199,17 @@ async function runExtractionChild(entry: StoredFile): Promise<void> {
     } else {
       registry.set(entry.id, { status: "failed" });
       const reason = killedForStall ? `stalled >${STALL_TIMEOUT_MS}ms, killed` : `exit ${exitCode}`;
-      console.warn(`[extract] ${entry.fileName} failed (${reason}) ${stderrText.slice(0, 1000)}`);
+      const missingSidecar = exitCode === 0 && result === "ok" && !existsSync(extractedTextPath(entry.id));
+      const detail = missingSidecar
+        ? `child reported ok but ${extractedTextPath(entry.id)} is missing`
+        : stderrText;
+      console.warn(`[extract] ${entry.fileName} failed (${reason}) ${detail.slice(0, 1000)}`);
+      recordExtractionFailure(entry, reason, detail);
     }
   } catch (err) {
     registry.set(entry.id, { status: "failed" });
     console.warn(`[extract] ${entry.fileName} spawn failed:`, err);
+    recordExtractionFailure(entry, "spawn failed", err instanceof Error ? `${err.name}: ${err.message}` : String(err));
   }
 }
 
@@ -211,6 +245,11 @@ export async function runExtractionWorker(): Promise<number> {
     }
   } catch (err) {
     console.error("[extract-worker] failed:", err);
+    // 只在失败时落盘:日志是"出事才有"的黑匣子,成功路径不许留痕——否则每次上传
+    // 都在数据目录里长一个 logs/,既脏又会让"logs 目录存在"这个信号失效。
+    // 子侧单独记一笔的原因:父侧只知道退出码与 stderr(而 stderr 在 release 版被壳
+    // 吃掉),解析器自身抛的异常只有这里能拿到完整栈。
+    recordExtractionFailure(entry, "worker threw", err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ""}` : String(err));
     return 1;
   }
   return 0;
