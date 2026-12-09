@@ -353,6 +353,17 @@ export const DEFAULT_DOCUMENT_CONTEXT_WINDOW = 131_072; // 内网模型 n_ctx
 
 ---
 
+### 12. 出站 UA 换品牌（2026-12-09）
+
+设置 › 网络 › 用户代理 的占位值还是 `Rikkahub-Desktop/2.0.0-preview-v6`。这个头会发给单位内部的模型网关，自报一个外部开源产品的名字对不上台账，也容易让网关侧的风控 / 审计认错来源。
+
+- **单源**：`foundation/net.ts` 的 `getDefaultUserAgent()`，全局唯一一处（`proxyStatusPayload` 透出给设置页做占位、fetch 拦截器做实际注入）。改成 `Intranet-AI-Tool/${APP_VERSION}`。
+- **必须 ASCII**：HTTP 头不允许中文，直接把「内网专用AI工具」塞进去会被 fetch 拒绝，所以取壳英文名的连字符形式。
+- **优先级不变**：`resolveUserAgent` 仍是"用户填了用用户的，空串才回落品牌默认"；本机 `proxyConfig.userAgent` 是空串，所以改代码立即生效。
+- 注释与断言同步：`foundation/types` 字段注释、`net-fetch.test.ts`（品牌 UA 断言）、`cache-warming-route.test.ts`（缓存预热请求也带这个头）。
+
+---
+
 ## 三、环境与构建
 
 ### 依赖
