@@ -165,7 +165,19 @@
   "about": {
     "version": "Version",
     "system": "System",
-    "intro": "An AI assistant for intranet environments, for data analysis, document review, and material organization. Conversations and uploaded files are processed entirely on the intranet — no external services involved."
+    "intro": "An AI assistant for intranet environments, for data analysis, document review, and material organization. Conversations and uploaded files are processed entirely on the intranet — no external services involved.",
+    "check_update": "Check for updates",
+    "checking": "Checking…",
+    "up_to_date": "You are on the latest version ({{version}})",
+    "model": "Current model",
+    "model_window": "Context {{window}}",
+    "model_synced_at": "Last synced {{time}}",
+    "never_synced": "Never synced (built-in default)",
+    "sync_now": "Check now",
+    "syncing": "Checking…",
+    "sync_changed": "Updated to {{model}}",
+    "sync_unchanged": "Up to date: {{model}}",
+    "sync_failed": "Sync failed: {{error}}"
   },
   "common": {
     "save_failed": "Save failed",

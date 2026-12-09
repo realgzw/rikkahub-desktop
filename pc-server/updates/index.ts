@@ -11,6 +11,47 @@ import type { GithubRelease } from "../foundation/types";
 // Linux R2 无预编译包,仍走 GitHub Release 直链。
 export const UPDATE_R2_BASE = "https://pub-d26eee7d911c4bab937ebe1729a4cefe.r2.dev";
 
+// ── 内网专用:发布源 ────────────────────────────────────────────────────────
+// 单位的模型服务器同时充当发布服务器:静态目录 `~/www/intranet-ai/`,由用户级 systemd
+// （intranet-ai-feed.service, python3 -m http.server 8081）提供 HTTP 下载。
+// 客户端「检查更新」读这里,不再碰 GitHub——内网机器出不去,原来那套 GH API + 302 抓取
+// 只会等到超时。目录布局与发布流程见 内网AI工具-更新与发布方案.md。
+export const UPDATE_FEED_BASE = "http://192.168.1.86:8081";
+
+/** 发布源 `latest.json` 的结构。publish 脚本生成,人工可改。 */
+export interface IntranetReleaseFeed {
+  version: string;
+  pubDate?: string;
+  /** 安装包文件名(ASCII,避免中文 URL 转义问题)。 */
+  asset: string;
+  size?: number;
+  sha256?: string;
+  notes?: string[];
+}
+
+export async function fetchIntranetFeed(): Promise<IntranetReleaseFeed> {
+  // no-store:发布服务器是 python http.server,不带 no-cache 头;客户端侧也不该缓存清单,
+  // 否则发版后要等浏览器/中间层过期才看得见新版本。
+  const res = await fetchWithTimeout(`${UPDATE_FEED_BASE}/latest.json`, {
+    timeoutMs: 8_000,
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`发布源 latest.json 返回 ${res.status}`);
+  const body = (await res.json()) as Partial<IntranetReleaseFeed> | null;
+  const version = String(body?.version ?? "").trim().replace(/^v/i, "");
+  const asset = String(body?.asset ?? "").trim();
+  if (!version || !asset) throw new Error("发布源 latest.json 缺少 version 或 asset 字段");
+  return {
+    version,
+    pubDate: body?.pubDate ? String(body.pubDate) : undefined,
+    asset,
+    size: typeof body?.size === "number" ? body.size : undefined,
+    sha256: body?.sha256 ? String(body.sha256) : undefined,
+    notes: Array.isArray(body?.notes) ? body.notes.map((n) => String(n)) : undefined,
+  };
+}
+
 export function readSkippedVersion(): string {
   try { return readFileSync(skipVersionPath, "utf-8").trim(); } catch { return ""; }
 }
@@ -22,7 +63,7 @@ export function writeSkippedVersion(version: string) {
 // 一次同步本处 + tauri.conf.json + Cargo.toml 三处；请勿手改单处（CI 的
 // check-version-sync.ts 会红灯）。更新检查用本值对比 GitHub release tag，
 // 关于页也原样展示。
-export const APP_VERSION = "2.0.0-preview-v6";
+export const APP_VERSION = "2.0.0-preview-v7";
 
 export async function fetchGithubLatestRelease(repo: string): Promise<GithubRelease> {
   const res = await fetchWithTimeout(`https://api.github.com/repos/${repo}/releases/latest`, {

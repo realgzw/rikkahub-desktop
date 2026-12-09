@@ -1,19 +1,18 @@
 // api/handlers/update.ts — 应用更新路由（update/check|download|apply|skip）
-// 纪律：纯搬迁自 server.ts routeApi()；GitHub Releases 检查/下载/覆盖安装流程原样保留。
+// 纪律：检查走单位内网发布源（2026-12-09 改）；下载/覆盖安装流程沿用上游实现。
 
 import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { GithubRelease } from "../../foundation/types";
 import { updatesCacheDir } from "../../foundation/paths";
 import { readWithIdleTimeout } from "../../foundation/net";
 import { RUNNING_IN_CONTAINER, RUNTIME_PLATFORM } from "../../foundation/platform";
 import { compareSemver } from "../../foundation/utils";
 import {
   APP_VERSION,
-  fetchGithubLatestRelease,
-  fetchLatestReleaseFromHtmlRedirect,
+  fetchIntranetFeed,
   probeCachedInstaller,
   readSkippedVersion,
+  UPDATE_FEED_BASE,
   UPDATE_R2_BASE,
   writeSkippedVersion,
 } from "../../updates/index";
@@ -27,129 +26,45 @@ export async function handleUpdateRoutes(request: Request, _url: URL, path: stri
   // can 403 when the user's IP (or anyone behind the same NAT) has been hammering GitHub;
   // when that happens we fall back to scraping the public `github.com/<repo>/releases/latest`
   // redirect, which doesn't hit the API and isn't rate-limited.
+  // ── 内网专用:检查更新走单位发布源(2026-12-09)────────────────────────────
+  // 原来查 GitHub Releases(HEAD 302 拿 tag + API 拿 asset 地址),内网机器出不去,只会
+  // 等到超时。现在读 http://192.168.1.86:8081/latest.json——服务器静态目录里的清单,由
+  // publish 脚本生成。只比版本号;下载与安装流程(update/download + Tauri launch_installer)
+  // 原样沿用,只把 URL 白名单放行了内网发布源。
   if (path === "update/check" && request.method === "GET") {
-    const repo = "yuh-G/rikkahub-desktop";
-
-    // 按当前运行平台挑选 release asset。命名约定：
-    //   Windows: Rikkahub_<tag>_x64-setup.exe   (NSIS 安装器,含 exe+web-ui+icons)
-    //   Linux:   Rikkahub_<tag>_linux_x64.tar.gz (二进制 + 前端资源一起打包,
-    //            因为前端由 routeStatic 在运行时从文件系统读取,不嵌入二进制)
-    //   macOS:   暂未发布 —— 返回 undefined,前端引导用户去 Release 页手动下载。
-    // 容器化部署(Docker 等)无法通过替换二进制持久更新,直接返回 undefined,
-    // 前端会提示用 docker pull 升级镜像。
-    const pickAsset = (assets: NonNullable<GithubRelease["assets"]>): NonNullable<GithubRelease["assets"]>[number] | undefined => {
-      if (RUNNING_IN_CONTAINER) return undefined;
-      if (RUNTIME_PLATFORM === "linux") {
-        return assets.find((a) => /linux[-_]x64.*\.tar\.gz$/i.test(a.name ?? ""));
-      }
-      if (RUNTIME_PLATFORM === "mac") {
-        return assets.find((a) => /\.dmg$/i.test(a.name ?? ""))
-          ?? assets.find((a) => /(?:macos|darwin|mac)[-_]x64/i.test(a.name ?? ""));
-      }
-      return assets.find((a) => /x64[-_]setup\.exe$/i.test(a.name ?? ""))
-        ?? assets.find((a) => /\.exe$/i.test(a.name ?? ""));
-    };
-
-    // API 不可用(rate limit)时的兜底:按命名约定直接拼 asset URL。
-    const predictAssetName = (tag: string): string =>
-      RUNTIME_PLATFORM === "linux" ? `Rikkahub_${tag}_linux_x64.tar.gz`
-      : RUNTIME_PLATFORM === "mac" ? `Rikkahub_${tag}_mac_x64.dmg`
-      : `Rikkahub_${tag}_x64-setup.exe`;
-
-    // Helper: build the JSON response for a given release tag + metadata, apply skip logic.
-    const buildResponse = (fields: Record<string, unknown>) => {
-      const latest = String(fields.latest ?? "");
+    try {
+      const feed = await fetchIntranetFeed();
+      const latest = feed.version;
       const isNewer = compareSemver(latest, APP_VERSION) > 0;
       const skipped = readSkippedVersion();
-      fields.current = APP_VERSION;
-      fields.isNewer = isNewer;
-      fields.isSkipped = isNewer && latest === skipped;
-      fields.platform = RUNTIME_PLATFORM;
-      fields.containerized = RUNNING_IN_CONTAINER;
-      // 缓存探测只对 Windows 有意义(.exe 安装器可直接启动)。Linux 下 download 需要先解压
-      // tar.gz 才能得到 apply 用的二进制路径,缓存的 tar.gz 不能直接 apply,所以跳过。
+      const fields: Record<string, unknown> = {
+        latest,
+        title: `v${latest}`,
+        // 清单里 notes 是字符串数组;对话框按纯文本渲染,拼成一段项目符号列表。
+        notes: (feed.notes ?? []).map((line) => `• ${line}`).join("\n"),
+        htmlUrl: `${UPDATE_FEED_BASE}/`,
+        downloadUrl: `${UPDATE_FEED_BASE}/${encodeURIComponent(feed.asset)}`,
+        fileName: feed.asset,
+        size: feed.size ?? 0,
+        sha256: feed.sha256 ?? "",
+        source: "intranet",
+        current: APP_VERSION,
+        isNewer,
+        isSkipped: isNewer && latest === skipped,
+        platform: RUNTIME_PLATFORM,
+        containerized: RUNNING_IN_CONTAINER,
+      };
+      // 缓存探测只对 Windows 有意义(.exe 安装器可直接启动);Linux 的 tar.gz 不能直接 apply。
       if (!RUNNING_IN_CONTAINER && RUNTIME_PLATFORM === "win") {
-        fields.cachedInstallerPath = probeCachedInstaller(String(fields.fileName ?? ""), latest, isNewer && !fields.isSkipped);
-      }
-      // Windows 下载源改走 R2 镜像(国内/全球都快,与官网同源);fileName 即 R2 对象名。
-      // Linux R2 无预编译包,保留 GitHub Release 直链。
-      if (!RUNNING_IN_CONTAINER && RUNTIME_PLATFORM === "win" && String(fields.fileName ?? "")) {
-        fields.downloadUrl = `${UPDATE_R2_BASE}/${fields.fileName}`;
+        fields.cachedInstallerPath = probeCachedInstaller(feed.asset, latest, isNewer && !fields.isSkipped);
       }
       return json(fields);
-    };
-
-    // Step 1: Use the rate-limit-free HTML redirect (HEAD to github.com/releases/latest)
-    // to discover the latest version tag. This never hits api.github.com so it never
-    // 403s — even when the user's IP has exhausted the 60 req/hr unauthenticated quota.
-    try {
-      const redirect = await fetchLatestReleaseFromHtmlRedirect(repo);
-      const isNewer = compareSemver(redirect.tag, APP_VERSION) > 0;
-
-      // If no update available, return immediately — zero API calls.
-      if (!isNewer) {
-        return buildResponse({
-          latest: redirect.tag,
-          title: "",
-          notes: "",
-          htmlUrl: redirect.htmlUrl,
-          downloadUrl: "",
-          fileName: "",
-          size: 0,
-          source: "redirect",
-        });
-      }
-
-      // Step 2: There IS a newer version. Try the GitHub API for full release details
-      // (release notes, asset URLs, etc.). If the API is rate-limited, fall back to
-      // predicting the asset URL from the naming convention.
-      try {
-        const release = await fetchGithubLatestRelease(repo);
-        const tag = (release.tag_name ?? "").replace(/^v/i, "");
-        const assets = release.assets ?? [];
-        const installer = pickAsset(assets);
-        return buildResponse({
-          latest: tag,
-          title: release.name ?? release.tag_name ?? "",
-          notes: release.body ?? "",
-          htmlUrl: release.html_url ?? redirect.htmlUrl,
-          downloadUrl: installer?.browser_download_url ?? "",
-          fileName: installer?.name ?? "",
-          size: installer?.size ?? 0,
-          source: "api",
-        });
-      } catch {
-        // API failed (rate limit etc.) — use the version from redirect + predicted asset URL.
-        // 容器化或 macOS(无发布物)时不预测 URL,让前端引导用户手动处理。
-        if (RUNNING_IN_CONTAINER || RUNTIME_PLATFORM === "mac") {
-          return buildResponse({
-            latest: redirect.tag,
-            title: `v${redirect.tag}`,
-            notes: "",
-            htmlUrl: redirect.htmlUrl,
-            downloadUrl: "",
-            fileName: "",
-            size: 0,
-            source: "redirect",
-          });
-        }
-        const fileName = predictAssetName(redirect.tag);
-        return buildResponse({
-          latest: redirect.tag,
-          title: `v${redirect.tag}`,
-          notes: "",
-          htmlUrl: redirect.htmlUrl,
-          downloadUrl: `https://github.com/${repo}/releases/download/v${redirect.tag}/${fileName}`,
-          fileName,
-          size: 0,
-          source: "redirect",
-        });
-      }
-    } catch {
-      // Both redirect and API failed — very rare (network down, DNS failure, etc.)
-      return error("检查更新失败：无法连接 GitHub，请检查网络连接", 502);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      return error(`检查更新失败:连不上内网发布服务器 ${UPDATE_FEED_BASE}(${detail})`, 502);
     }
   }
+
   // Downloads a release asset to the temp dir's rikkahub-updates subfolder and returns the
   // local path. Windows: the UI then asks the Tauri shell to launch the .exe installer.
   // Linux: the UI calls update/apply to swap the running binary. The user explicitly confirms
@@ -165,21 +80,28 @@ export async function handleUpdateRoutes(request: Request, _url: URL, path: stri
       return error("Invalid request body", 400);
     }
     const url = String(body.url ?? "").trim();
-    if (!/^https:\/\//i.test(url)) return error("Invalid download URL", 400);
-    // 只放行 GitHub 与自建 R2 镜像,缩小 URL 被篡改时的攻击面。
+    // 只放行内网发布源、GitHub 与自建 R2 镜像,缩小 URL 被篡改时的攻击面。
     // 批次二 R5-5:R2 侧此前用 pub-[a-f0-9]+\.r2\.dev 泛匹配,等于放行【任何人】的 R2
     // 公共桶——配合 probeCachedInstaller"文件名含版本号的 .exe 即缓存安装器",已授权
     // 客户端可诱导下载任意 exe 并在下次检查更新时被当作"直接安装"候选。收紧为
     // UPDATE_R2_BASE 的精确 host。
-    const host = (() => {
+    //
+    // 内网发布源(2026-12-09)是 http:// 而非 https://(内网不签证书),所以协议检查不能
+    // 再一刀切要求 https:内网 host 允许 http,其余仍必须 https。
+    const parsed = (() => {
       try {
-        return new URL(url).host.toLowerCase();
+        return new URL(url);
       } catch {
-        return "";
+        return null;
       }
     })();
+    const host = parsed?.host.toLowerCase() ?? "";
     const r2Host = new URL(UPDATE_R2_BASE).host.toLowerCase();
-    if (host !== "github.com" && host !== r2Host && !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.githubusercontent\.com$/.test(host)) {
+    const feedHost = new URL(UPDATE_FEED_BASE).host.toLowerCase();
+    const isFeedHost = host === feedHost;
+    const allowedProtocol = isFeedHost ? parsed?.protocol === "http:" || parsed?.protocol === "https:" : parsed?.protocol === "https:";
+    if (!parsed || !allowedProtocol) return error("Invalid download URL", 400);
+    if (host !== "github.com" && host !== r2Host && !isFeedHost && !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.githubusercontent\.com$/.test(host)) {
       return error(`Refusing to download from untrusted host: ${host}`, 400);
     }
     const sanitized = String(body.fileName ?? "").replace(/[^A-Za-z0-9._\-]/g, "") || "rikkahub-update";

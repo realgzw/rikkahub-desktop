@@ -165,7 +165,19 @@
   "about": {
     "version": "版本",
     "system": "系统",
-    "intro": "内网环境使用的 AI 助手，可用于数据分析、文档审核、资料整理等工作。对话内容与上传文件均在内网处理，不经过外部服务。"
+    "intro": "内网环境使用的 AI 助手，可用于数据分析、文档审核、资料整理等工作。对话内容与上传文件均在内网处理，不经过外部服务。",
+    "check_update": "检查更新",
+    "checking": "检查中…",
+    "up_to_date": "已是最新版本（{{version}}）",
+    "model": "当前模型",
+    "model_window": "上下文 {{window}}",
+    "model_synced_at": "上次同步 {{time}}",
+    "never_synced": "尚未同步（使用出厂默认值）",
+    "sync_now": "立即检测",
+    "syncing": "检测中…",
+    "sync_changed": "已更新为 {{model}}",
+    "sync_unchanged": "已是最新：{{model}}",
+    "sync_failed": "检测失败：{{error}}"
   },
   "common": {
     "save_failed": "保存失败",
