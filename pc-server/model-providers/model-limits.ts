@@ -229,9 +229,24 @@ const SELF_HOSTED_CONTEXT_WINDOWS: Record<string, number> = {
   "qwen4-35b-a3b-ud-q5_k_xl": 131_072,
 };
 
+/**
+ * 运行时覆盖表(内网专用,2026-12-09 动态同步):服务端 /props 实测的 n_ctx 写进这里。
+ *
+ * 为什么需要它:上表是编译期常量,llama.cpp 换 `-c` 参数后必须重编译才能跟上。有了
+ * 启动探测 → 本表,运行期以实测值为准;表只作"探测没成功过"的兜底。分开两层而不是
+ * 直接改上表,是因为上表的值是"已知的出厂部署参数",而这里是"这台机器此刻的事实"。
+ */
+const runtimeContextWindows = new Map<string, number>();
+
+export function registerSelfHostedContextWindow(modelId: string, contextWindow: number): void {
+  const key = modelId.trim().toLowerCase();
+  if (!key || !Number.isFinite(contextWindow) || contextWindow <= 0) return;
+  runtimeContextWindows.set(key, Math.round(contextWindow));
+}
+
 export function selfHostedContextWindow(modelId: string): number | null {
   const key = modelId.trim().toLowerCase();
-  return SELF_HOSTED_CONTEXT_WINDOWS[key] ?? null;
+  return runtimeContextWindows.get(key) ?? SELF_HOSTED_CONTEXT_WINDOWS[key] ?? null;
 }
 
 /** 模型真实输出上限。**方言登记优先于目录**——登记表是一手文档实证,目录是社区聚合

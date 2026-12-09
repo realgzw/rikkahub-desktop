@@ -12,12 +12,14 @@ import { describe, expect, test } from "bun:test";
 import {
   INTERNAL_BASE_URL,
   INTERNAL_MODEL_ID,
+  INTERNAL_MODEL_DISPLAY_NAME,
   INTERNAL_MODEL_NAME,
   INTERNAL_PROVIDER_ID,
   defaultProviders,
   internalProvider,
   legacyBuiltinProviders,
 } from "../model-providers";
+import { selfHostedContextWindow } from "../model-providers/model-limits";
 import { applyInternalEntryOnly, normalizeState } from "./state-load";
 
 function legacyStateWithExtra() {
@@ -165,5 +167,78 @@ describe("内网专用:MCP 残渣收敛", () => {
     const state = stateWithServers([emptyShell]);
     expect(() => applyInternalEntryOnly(state)).not.toThrow();
     expect(state.settings.mcpServers).toEqual([]);
+  });
+});
+
+// 内网专用:模型名动态同步(2026-12-09)的落盘缓存语义。
+//
+// 锁住:服务端换模型后客户端不必重装——启动收敛时把上次同步成功的模型名缝回模型行;
+// 逻辑 id(model.id)恒定不动,历史会话的 modelId 引用才不会断链。
+describe("内网专用:模型名同步缓存", () => {
+  const syncedState = (sync: { modelId: string; displayName: string; contextWindow: number | null; syncedAt: number }) => {
+    const state = legacyStateWithExtra();
+    state.settings.internalModelSync = sync;
+    applyInternalEntryOnly(state);
+    return state;
+  };
+
+  test("有同步缓存 → 模型行用缓存名,不用代码常量", () => {
+    const state = syncedState({
+      modelId: "qwen4-35b-a3b-ud-q6_k",
+      displayName: "Qwen4 35B (Q6_K)",
+      contextWindow: 262_144,
+      syncedAt: 1_700_000_000_000,
+    });
+    const row = state.settings.providers[0]?.models?.[0];
+    expect(row?.modelId).toBe("qwen4-35b-a3b-ud-q6_k");
+    expect(row?.displayName).toBe("Qwen4 35B (Q6_K)");
+    // 逻辑 id 必须是常量:会话里存的是它,改名不能把历史断掉。
+    expect(row?.id).toBe(INTERNAL_MODEL_ID);
+  });
+
+  test("缓存窗口注册进运行时表(用量环分母 / 自动压缩阈值读它)", () => {
+    syncedState({
+      modelId: "qwen4-35b-a3b-ud-q8_w-test",
+      displayName: "",
+      contextWindow: 65_536,
+      syncedAt: 1,
+    });
+    expect(selfHostedContextWindow("qwen4-35b-a3b-ud-q8_w-test")).toBe(65_536);
+  });
+
+  test("缓存模型名是畸形串(换行/空格/超长)→ 拒绝,回落代码常量", () => {
+    const state = syncedState({
+      modelId: "evil\nX-Injected: 1",
+      displayName: "pwned",
+      contextWindow: 1_024,
+      syncedAt: 1,
+    });
+    expect(state.settings.providers[0]?.models?.[0]?.modelId).toBe(INTERNAL_MODEL_NAME);
+  });
+
+  test("displayName 缺失 → 用 modelId 顶上(服务端不提供中文名)", () => {
+    const state = syncedState({
+      modelId: "llama-4-scout-q4",
+      displayName: "   ",
+      contextWindow: null,
+      syncedAt: 1,
+    });
+    expect(state.settings.providers[0]?.models?.[0]?.displayName).toBe("llama-4-scout-q4");
+  });
+
+  test("没有缓存字段(老 state)→ 行为不变,仍用代码常量", () => {
+    const state = legacyStateWithExtra();
+    applyInternalEntryOnly(state);
+    expect(state.settings.providers[0]?.models?.[0]?.modelId).toBe(INTERNAL_MODEL_NAME);
+  });
+
+  test("展示名退化成模型名(同步时顶上来的)且模型是出厂那个 → 换回出厂展示名", () => {
+    const state = syncedState({
+      modelId: INTERNAL_MODEL_NAME,
+      displayName: INTERNAL_MODEL_NAME,
+      contextWindow: 131_072,
+      syncedAt: 1,
+    });
+    expect(state.settings.providers[0]?.models?.[0]?.displayName).toBe(INTERNAL_MODEL_DISPLAY_NAME);
   });
 });

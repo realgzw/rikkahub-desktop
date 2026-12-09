@@ -7,9 +7,9 @@ import { customFontsDir, dataDir } from "../../foundation/paths";
 import { saveState, state } from "../../persistence/json-store";
 import { APP_VERSION } from "../../updates/index";
 import { loadModelsDev, modelsDevCache } from "../../inference-engine/providers";
-import { findModel } from "../../model-providers";
+import { findModel, INTERNAL_BASE_URL, INTERNAL_MODEL_DISPLAY_NAME, INTERNAL_MODEL_NAME, INTERNAL_PROVIDER_ID, syncInternalModel } from "../../model-providers";
 import { activeLoginEvents } from "../../model-providers/auth";
-import { contextWindowFor } from "../../model-providers/model-limits";
+import { contextWindowFor, selfHostedContextWindow } from "../../model-providers/model-limits";
 import { error, json, readJson } from "../request";
 import { isLoopbackRequest } from "../net-context";
 import { stripAuthSecrets } from "../auth";
@@ -29,6 +29,27 @@ import { FONT_EXTENSIONS_SET, FONT_MIME, MAX_FONT_BYTES, fontCssName, fontExtens
 export async function handleSystemRoutes(request: Request, url: URL, path: string): Promise<Response | null> {
   // 4-6:不回显绝对 dataDir 路径(未鉴权即可见的轻微信息泄露;无消费方读它)。
   if (path === "health") return json({ ok: true, version: APP_VERSION });
+  // 内网模型同步状态(2026-12-09):设置页显示"当前模型 / 上次同步时间",并支持手动立即检测。
+  // 只在设置页打开时读一次,不轮询。
+  if (path === "internal-model" && request.method === "GET") {
+    const synced = state.settings.internalModelSync;
+    const row = state.settings.providers?.find((item) => item.id === INTERNAL_PROVIDER_ID)?.models?.[0];
+    const modelId = row?.modelId ?? INTERNAL_MODEL_NAME;
+    return json({
+      modelId,
+      displayName: row?.displayName ?? INTERNAL_MODEL_DISPLAY_NAME,
+      // 窗口取运行时表(启动同步注册过);没探测到就是代码常量那张表的兜底值。
+      contextWindow: selfHostedContextWindow(modelId),
+      syncedAt: synced?.syncedAt ?? 0,
+      baseUrl: INTERNAL_BASE_URL,
+    });
+  }
+  if (path === "internal-model/sync" && request.method === "POST") {
+    // 同步会写 state(模型行 + internalModelSync 缓存)并落盘,属"本机配置变更",
+    // 与其它写接口同口径:仅回环地址可调,防止把内网客户端当跳板改别人的配置。
+    if (!isLoopbackRequest(request)) return error("Forbidden", 403);
+    return json(await syncInternalModel({ persist: true }));
+  }
   // 专题6:UI 活动信标——前端在窗口可见且聚焦时定期上报,analytics 据此把"使用
   // 时长"心跳限定在用户实际在用的时间段(托盘常驻/无头部署不再灌时长)。
   if (path === "activity" && request.method === "POST") {

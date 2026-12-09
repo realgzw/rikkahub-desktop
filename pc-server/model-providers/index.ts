@@ -2,10 +2,12 @@
 // 纪律：负责 Provider 和 Model 的默认值、能力推断、排序与迁移常量；不直接写 state.json。
 
 import type { Assistant, JsonValue, Model, Provider } from "../foundation/types";
+import { fetchWithTimeout } from "../foundation/net";
 import { id, isRecord, mergeObjects, uniqueStrings } from "../foundation/utils";
 import { hostOfProvider } from "../inference-engine/message-builder";
-import { state } from "../persistence/json-store";
+import { saveState, state } from "../persistence/json-store";
 import { OAUTH_FLOWS } from "./auth/flows";
+import { registerSelfHostedContextWindow } from "./model-limits";
 import { isKimiK3Model, isKimiReasoningModel } from "./request-dialect";
 
 // DEFAULT_AUTO_MODEL_ID(标题/翻译/压缩等辅助任务的兜底模型)挪到文件下半部的
@@ -282,8 +284,148 @@ export function internalProvider(): Provider {
   });
 }
 
-/** 上游的 22 家公网供应商预置。代码保留(需求:只隐藏不删),但不再被 defaultProviders 引用。 */
-export function legacyBuiltinProviders(): Provider[] {
+// ── 内网专用:模型名动态同步(2026-12-09)─────────────────────────────────────
+//
+// 问题:模型名写死在代码里,服务端换模型(改名、换量化档)就得重编译 → 打包 → 全员重装。
+// 方案:**实时探测 + 缓存兜底**,三级取值。
+//
+//   ① 代码常量(出厂默认,服务端从没被探测成功过时用)
+//   ② state.settings.internalModelSync(上次同步成功的值,探测失败时用)
+//   ③ 启动后异步探测 llama.cpp `/v1/models` + `/props`(运行期事实)
+//
+// 为什么探测而不是读配置文件:llama.cpp 换模型时 `-m` 一变,`/v1/models` 自动就报出新
+// 名字,不需要谁记得去改服务器上的某个 JSON。配置文件还得有人维护,反而多一个出错环节。
+//
+// 为什么不阻塞启动:探测放在界面可用之后(见 bootstrap 的 scheduleInternalModelSync),
+// 失败静默——网关没起、网线没插都不该让用户开不了软件。
+
+const MODEL_PROBE_TIMEOUT_MS = 8_000;
+
+export interface InternalModelSyncResult {
+  ok: boolean;
+  modelId: string;
+  displayName: string;
+  contextWindow: number | null;
+  syncedAt: number;
+  /** 与探测前相比是否有变化(调用方据此提示"模型已更新")。 */
+  changed: boolean;
+  error?: string;
+}
+
+/** `/props` 挂在服务根上,而 INTERNAL_BASE_URL 以 `/v1` 结尾。 */
+function internalRootUrl(): string {
+  return INTERNAL_BASE_URL.replace(/\/v1\/?$/, "");
+}
+
+/** 读 `/v1/models` 拿服务端报出的真实模型名。llama.cpp 与 vLLM 都实现了这个接口。 */
+async function probeModelName(apiKey: string): Promise<string> {
+  const res = await fetchWithTimeout(`${INTERNAL_BASE_URL}/models`, {
+    timeoutMs: MODEL_PROBE_TIMEOUT_MS,
+    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+  });
+  if (!res.ok) throw new Error(`/v1/models 返回 ${res.status}`);
+  const body = (await res.json()) as JsonValue;
+  const list = isRecord(body) && Array.isArray(body.data) ? body.data : [];
+  for (const item of list) {
+    if (isRecord(item) && typeof item.id === "string" && item.id.trim()) return item.id.trim();
+  }
+  throw new Error("/v1/models 里没有可用模型");
+}
+
+/** 读 `/props` 的 `default_generation_settings.n_ctx`。拿不到返回 null(不是错误)。 */
+async function probeContextWindow(apiKey: string): Promise<number | null> {
+  try {
+    const res = await fetchWithTimeout(`${internalRootUrl()}/props`, {
+      timeoutMs: MODEL_PROBE_TIMEOUT_MS,
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as JsonValue;
+    if (!isRecord(body)) return null;
+    const settings = body.default_generation_settings;
+    const nCtx = isRecord(settings) ? settings.n_ctx : body.n_ctx;
+    return typeof nCtx === "number" && Number.isFinite(nCtx) && nCtx > 0 ? nCtx : null;
+  } catch {
+    // /props 是 llama.cpp 的扩展接口,vLLM/OpenAI 兼容网关没有——静默降级到目录/常量。
+    return null;
+  }
+}
+
+/**
+ * 探测一次并把结果落到 state(可选持久化)。返回探测结果,不抛异常。
+ *
+ * `model.id`(逻辑 id)恒定不动——会话里存的是它,改名只动外层 modelId,历史不断链。
+ */
+export async function syncInternalModel(options?: { persist?: boolean }): Promise<InternalModelSyncResult> {
+  const persist = options?.persist ?? true;
+  const providerRow = state.settings.providers?.find((item) => item.id === INTERNAL_PROVIDER_ID);
+  const apiKey = providerRow?.apiKey?.trim() || INTERNAL_API_KEY;
+  const currentModel = providerRow?.models?.[0];
+  const previous = state.settings.internalModelSync;
+  const fallbackModelId = previous?.modelId || currentModel?.modelId || INTERNAL_MODEL_NAME;
+  // 展示名优先取**当前模型行**而不是缓存:state-load 在启动时已经把"退化成模型名"的旧
+  // 展示名洗回出厂值(见 applyInternalEntryOnly),缓存里那份可能还是洗之前的丑名字,
+  // 用它会把刚修好的界面又盖回去。
+  const fallbackDisplay = currentModel?.displayName || previous?.displayName || INTERNAL_MODEL_DISPLAY_NAME;
+  const fallbackWindow = previous?.contextWindow ?? INTERNAL_CONTEXT_WINDOW;
+
+  let modelId: string;
+  try {
+    modelId = await probeModelName(apiKey);
+  } catch (err) {
+    return {
+      ok: false,
+      modelId: fallbackModelId,
+      displayName: fallbackDisplay,
+      contextWindow: fallbackWindow,
+      syncedAt: previous?.syncedAt ?? 0,
+      changed: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  const contextWindow = (await probeContextWindow(apiKey)) ?? fallbackWindow;
+  // 展示名优先级:名字没变 → 沿用旧展示名;探测回来的正是出厂那个模型 → 用出厂展示名
+  // (否则从旧别名切回真名时,界面会退化成一长串 qwen4-35b-a3b-ud-q5_k_xl);
+  // 其余情况用原名顶上——服务端换成了什么就显示什么,宁可丑也不显示错的名字。
+  const displayName = modelId === fallbackModelId
+    ? fallbackDisplay
+    : modelId === INTERNAL_MODEL_NAME
+      ? INTERNAL_MODEL_DISPLAY_NAME
+      : modelId;
+  const changed = modelId !== fallbackModelId || contextWindow !== fallbackWindow;
+  const syncedAt = Date.now();
+
+  // 运行期立即生效:窗口表(用量环分母 + 自动压缩阈值)与模型行(请求体的 model 字段)。
+  registerSelfHostedContextWindow(modelId, contextWindow);
+  const target = state.settings.providers?.find((item) => item.id === INTERNAL_PROVIDER_ID);
+  if (target?.models?.[0]) {
+    target.models[0] = { ...target.models[0], modelId, displayName };
+  }
+  state.settings.internalModelSync = { modelId, displayName, contextWindow, syncedAt };
+
+  if (persist) {
+    try {
+      saveState();
+    } catch {
+      // 落盘失败不影响本次运行(内存已是新值),下次启动重新探测即可。
+    }
+  }
+  return { ok: true, modelId, displayName, contextWindow, syncedAt, changed };
+}
+
+/** 启动路径用:延迟到界面可用之后再探,失败静默。不返回 Promise(调用方不必 await)。 */
+export function scheduleInternalModelSync(delayMs = 2_000): void {
+  setTimeout(() => {
+    void syncInternalModel().then((result) => {
+      if (result.ok && result.changed) {
+        console.log(`[internal-model] 已同步: ${result.modelId}(窗口 ${result.contextWindow})`);
+      }
+    });
+  }, delayMs).unref?.();
+}
+
+/** 上游的 22 家公网供应商预置。代码保留(需求:只隐藏不删),但不再被 defaultProviders 引用。 */export function legacyBuiltinProviders(): Provider[] {
   return [
     provider({
       id: "1eeea727-9ee5-4cae-93e6-6fb01a4d051e",

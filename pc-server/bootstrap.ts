@@ -18,6 +18,7 @@ import { repairForkNodeTheft } from "./conversations/fork-repair";
 import { initSseWiring } from "./api/sse";
 import { initMcpHealthBroadcast, initSettingsChangedHook } from "./api/sse";
 import { sweepStaleEngines, syncEngineProxyConfig } from "./engines";
+import { scheduleInternalModelSync } from "./model-providers";
 import { startMcpHealthSupervisor } from "./tools/mcp-health";
 
 export async function bootstrap(): Promise<void> {
@@ -72,4 +73,9 @@ export async function bootstrap(): Promise<void> {
   //    launchCount 在这类会话中永不落盘。
   setStartupPhase("finalize");
   saveState();
+
+  // 6) 内网模型名同步(2026-12-09):服务端换模型时客户端不必重装。刻意放在最后且延迟 2s
+  //    ——界面先可用,探测在后台跑;失败静默保留 state 里的上次同步值(见 model-providers
+  //    的 syncInternalModel 头注)。不 await:探测超时 8s,不能拖住启动完成。
+  scheduleInternalModelSync();
 }

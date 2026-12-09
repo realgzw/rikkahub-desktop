@@ -25,7 +25,8 @@ import { getConversationsDb, migrateConversationsIntoDbBatched, openConversation
 import { setStartupPhase } from "../foundation/startup-gate";
 import { countConversations } from "../conversations/read-queries";
 import { GLOBAL_MEMORY_ID, memoryStore } from "../memory";
-import { DEFAULT_AUTO_MODEL_ID, INTERNAL_BASE_URL, INTERNAL_MODEL_ID, INTERNAL_PROVIDER_ID, NA_API_PRESET_MODELS, NA_API_PROVIDER_ID, OAUTH_PROVIDER_IDS, SUNSET_PROVIDER_IDS, TENCENT_PROVIDER_ID, builtinProviderRank, enrichModel, inferModelAbilities, internalProvider, model, placeOAuthProvidersAfterAnchors } from "../model-providers";
+import { DEFAULT_AUTO_MODEL_ID, INTERNAL_BASE_URL, INTERNAL_CONTEXT_WINDOW, INTERNAL_MODEL_DISPLAY_NAME, INTERNAL_MODEL_ID, INTERNAL_MODEL_NAME, INTERNAL_PROVIDER_ID, NA_API_PRESET_MODELS, NA_API_PROVIDER_ID, OAUTH_PROVIDER_IDS, SUNSET_PROVIDER_IDS, TENCENT_PROVIDER_ID, builtinProviderRank, enrichModel, inferModelAbilities, internalProvider, model, placeOAuthProvidersAfterAnchors } from "../model-providers";
+import { registerSelfHostedContextWindow } from "../model-providers/model-limits";
 import { isPresetOAuthProviderId } from "../model-providers/auth/flows";
 import { claudePromptCachingDefault } from "../model-providers/prompt-cache-defaults";
 import { normalizeTtsProviders } from "../media/tts";
@@ -441,6 +442,33 @@ function hasUsableMcpEndpoint(server: JsonValue): boolean {
  */
 export function applyInternalEntryOnly(state: State): void {
   const entry = internalProvider();
+  // 模型名/窗口的取值优先级(2026-12-09 动态同步):上次同步成功的事实 > 代码常量。
+  // 服务端换模型后客户端不必重装——同步值已在 state 里,这里把它缝回模型行;
+  // 只有从没同步成功过(internalModelSync 缺省)才用代码常量。
+  const synced = state.settings.internalModelSync;
+  const syncedModelId = String(synced?.modelId ?? "").trim();
+  // 只认"看起来像模型名"的值:同步结果来自网络,不能被一个畸形字符串污染成请求体里的
+  // 任意内容(换行能拆 HTTP 头,空白能破坏参数)。白名单足够宽,覆盖 qwen/llama 等命名。
+  if (syncedModelId && /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,190}$/.test(syncedModelId) && entry.models?.[0]) {
+    const cachedDisplay = String(synced?.displayName ?? "").trim();
+    // 展示名等于模型名 = "同步时没拿到更好的名字,用原名顶上"的产物,不是用户/出厂定制过
+    // 的名字。这种情况下若模型正是出厂那个,换回出厂展示名,别让界面退化成一长串常量。
+    const displayName = cachedDisplay && cachedDisplay !== syncedModelId
+      ? cachedDisplay
+      : syncedModelId === INTERNAL_MODEL_NAME
+        ? INTERNAL_MODEL_DISPLAY_NAME
+        : syncedModelId;
+    entry.models[0] = {
+      ...entry.models[0],
+      modelId: syncedModelId,
+      displayName,
+    };
+  }
+  // 窗口进运行时表:用量环分母与 pi 自动压缩阈值都读它,不注册就退回目录/默认值。
+  if (entry.models?.[0]) {
+    const contextWindow = synced?.contextWindow ?? INTERNAL_CONTEXT_WINDOW;
+    registerSelfHostedContextWindow(entry.models[0].modelId, contextWindow);
+  }
   const existing = (state.settings.providers ?? []).find(
     (item) => item.id === INTERNAL_PROVIDER_ID || item.baseUrl === INTERNAL_BASE_URL,
   );
