@@ -12,7 +12,7 @@ import { APP_DISPLAY_NAME } from "~/lib/app-brand";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Route } from "./+types/root";
-import { useSettingsStore, useSettingsSubscription, useMemorySubscription, useAppErrorsSubscription, useMcpHealthSubscription } from "~/stores";
+import { useSettingsStore, useSettingsSubscription, useMemorySubscription, useAppErrorsSubscription } from "~/stores";
 import { useHotkeys } from "~/hooks/use-hotkeys";
 import "./app.css";
 import "./i18n";
@@ -219,7 +219,9 @@ function AppContent() {
   useSettingsSubscription();
   useMemorySubscription();
   useAppErrorsSubscription();
-  useMcpHealthSubscription();
+  // MCP 健康面已下线:设置里的 MCP 页随之删除,状态灯没了宿主,而这条订阅唯一的产出
+  // 是一条"请前往设置检查"的 toast——指向一个不存在的页面。工具调用失败仍由消息流的
+  // 失败卡(mcp_failed_*)如实呈现,不需要这条全局通知。
   React.useEffect(() => followPluginReinstalls(), []);
   // 域4-1(交互审查 2A):审批等待的桌面通知(窗口不可见时),琥珀点外显在侧栏/标签条。
   useApprovalNotifications();

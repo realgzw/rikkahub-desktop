@@ -417,6 +417,19 @@ export function normalizeState(input: Partial<State>): State {
 }
 
 /**
+ * MCP 服务器条目是否"有机会连上"。
+ *
+ * tools/mcp.ts 只实现 streamable_http / SSE 两种传输,两者都以 http(s) URL 为唯一入口
+ * (`MCP server URL must be http(s)`)。所以"没有 http(s) 地址"= 探活必失败、工具必不可用,
+ * 留着只是让健康面反复报 config_error。id 为空的条目同样无法被助手引用,一并视为残渣。
+ */
+function hasUsableMcpEndpoint(server: JsonValue): boolean {
+  if (!isRecord(server)) return false;
+  if (!String(server.id ?? "").trim()) return false;
+  return /^https?:\/\//i.test(String(server.url ?? "").trim());
+}
+
+/**
  * 内网专用:把 state 收敛成"只有内网入口"。
  *
  * 保留旧行的 apiKey(若存在且非空)——地址/模型以代码常量为准(需求:固定入口写在代码里),
@@ -463,6 +476,15 @@ export function applyInternalEntryOnly(state: State): void {
   // selectedASRProviderId 显示)随之消失;不清的话老用户会看到一个再也配不了的麦克风按钮。
   state.settings.asrProviders = [];
   state.settings.selectedASRProviderId = null;
+
+  // MCP:设置里的 MCP 页已随「拓展」一起摘掉,用户再也没有地方改 MCP 配置。老 state 里
+  // 遗留的"空壳"条目(既没地址也没名字,多为当年点过一次"新增"没填完)会被启动时的健康
+  // 探活判成 config_error,弹一条"请前往设置检查"——而那个设置页已经不存在,提示把用户
+  // 指向一堵墙。这里直接剔除连不上也改不了的条目;有 http(s) 地址的真实服务器原样保留,
+  // 引擎仍按原逻辑调用(剔除只针对"永远不可能连上"的残渣)。
+  if (Array.isArray(state.settings.mcpServers)) {
+    state.settings.mcpServers = state.settings.mcpServers.filter(hasUsableMcpEndpoint);
+  }
 
   for (const assistantItem of state.settings.assistants ?? []) {
     if (assistantItem.chatModelId != null) {

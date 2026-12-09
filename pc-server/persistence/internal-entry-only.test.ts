@@ -110,3 +110,60 @@ describe("内网专用:供应商收敛到唯一入口", () => {
     expect(state.settings.chatModelId).toBe(chatFirst);
   });
 });
+
+// MCP 页已随「拓展」摘掉,老 state 里的空壳条目没人能改,只能由加载期剔除——
+// 否则启动探活判 config_error,弹一条"请前往设置检查"指向不存在的页面。
+describe("内网专用:MCP 残渣收敛", () => {
+  const emptyShell = {
+    type: "streamable_http",
+    url: "",
+    id: "shell-1",
+    commonOptions: {
+      enable: true,
+      name: "",
+      headers: [],
+      tools: [],
+      lastSyncAt: null,
+      lastSyncError: "",
+      connected: false,
+      oauth: null,
+    },
+  };
+  const realServer = {
+    type: "streamable_http",
+    url: "https://mcp.example.com/mcp",
+    id: "real-1",
+    commonOptions: { enable: true, name: "内部检索", headers: [], tools: [] },
+  };
+
+  function stateWithServers(servers: unknown[]) {
+    return normalizeState({ settings: { mcpServers: servers } } as never);
+  }
+
+  test("空壳服务器(无地址无名字)被剔除,真实服务器原样保留", () => {
+    const state = stateWithServers([emptyShell, realServer]);
+    expect(state.settings.mcpServers).toHaveLength(2); // 前提:归一化阶段不替我们清
+
+    applyInternalEntryOnly(state);
+
+    expect(state.settings.mcpServers.map((server) => (server as { id: string }).id)).toEqual(["real-1"]);
+  });
+
+  test("非 http(s) 地址同样剔除(引擎只认 http(s),留着只会反复失败)", () => {
+    const state = stateWithServers([
+      { ...realServer, id: "typo-1", url: "mcp.example.com/mcp" },
+      { ...realServer, id: "stdio-1", type: "stdio", url: "", command: "npx" },
+      realServer,
+    ]);
+
+    applyInternalEntryOnly(state);
+
+    expect(state.settings.mcpServers.map((server) => (server as { id: string }).id)).toEqual(["real-1"]);
+  });
+
+  test("没有可保留的服务器时收敛成空表,不报错", () => {
+    const state = stateWithServers([emptyShell]);
+    expect(() => applyInternalEntryOnly(state)).not.toThrow();
+    expect(state.settings.mcpServers).toEqual([]);
+  });
+});
