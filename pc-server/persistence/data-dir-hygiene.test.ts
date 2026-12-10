@@ -49,8 +49,8 @@ describe("sweepCorruptQuarantineIn(损坏隔离:同族保最新,其余超龄清)
   });
 });
 
-describe("sweepStaleInstallersIn(过时安装包:≤ 当前版本即删,解析不出版本保留)", () => {
-  test("旧版/同版安装包与解压目录删,新版与不可解析项保留", () => {
+describe("sweepStaleInstallersIn(过时安装包:严格旧于当前版本才删,解析不出版本保留)", () => {
+  test("旧版安装包与解压目录删,同版/新版/不可解析项一律保留", () => {
     const dir = freshDir("rikka-updates-");
     writeFileSync(join(dir, "Rikkahub_1.4.1_x64-setup.exe"), "old");
     writeFileSync(join(dir, "Rikkahub_1.5.0_x64-setup.exe"), "current");
@@ -60,9 +60,27 @@ describe("sweepStaleInstallersIn(过时安装包:≤ 当前版本即删,解析�
     writeFileSync(join(dir, "extracted-Rikkahub_1.4.1_x64", "inner.bin"), "x");
 
     const removed = sweepStaleInstallersIn(dir, "1.5.0").sort();
-    expect(removed).toEqual(["Rikkahub_1.4.1_x64-setup.exe", "Rikkahub_1.5.0_x64-setup.exe", "extracted-Rikkahub_1.4.1_x64"]);
+    expect(removed).toEqual(["Rikkahub_1.4.1_x64-setup.exe", "extracted-Rikkahub_1.4.1_x64"]);
+    // 同版也留着:那可能是用户刚下好、正要点"重启并更新"的那一个。
+    expect(existsSync(join(dir, "Rikkahub_1.5.0_x64-setup.exe"))).toBe(true);
     expect(existsSync(join(dir, "Rikkahub_1.6.0_x64-setup.exe"))).toBe(true);
     expect(existsSync(join(dir, "notes.txt"))).toBe(true);
+  });
+
+  test("prerelease 版本串整段参与比较:刚下的新版包不会被当成旧残留删掉", () => {
+    // 回归(2026-12-10):原来只抓 \d+\.\d+\.\d+,2.0.0-preview-v9 被解析成 "2.0.0",
+    // 跟当前版本 2.0.0-preview-v8 的前三位相同 → 判成"等于当前版" → 删掉 → 用户点安装
+    // 报 Installer not found。这套版本号体系下,每一个更新包都会被误删。
+    const dir = freshDir("rikka-updates-pre-");
+    const target = join(dir, "IntranetAI-Setup-2.0.0-preview-v9.exe");
+    writeFileSync(target, "newer");
+    writeFileSync(`${target}.ok`, "a".repeat(64), "utf8");
+    writeFileSync(join(dir, "IntranetAI-Setup-2.0.0-preview-v7.exe"), "older");
+
+    const removed = sweepStaleInstallersIn(dir, "2.0.0-preview-v8");
+    expect(removed).toEqual(["IntranetAI-Setup-2.0.0-preview-v7.exe"]);
+    expect(existsSync(target)).toBe(true);
+    expect(existsSync(`${target}.ok`)).toBe(true);
   });
 
   test("updates/ 不存在 → 空结果不抛错", () => {

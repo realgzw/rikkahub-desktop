@@ -3,24 +3,63 @@
 
 import type { JsonValue, Message, MessagePart, TextPart, ToolOutputEntry } from "./types";
 
-export function compareSemver(a: string, b: string): number {
-  const norm = (v: string) => v.replace(/^v/i, "").trim();
-  const partsA = norm(a).split(".");
-  const partsB = norm(b).split(".");
-  const len = Math.max(partsA.length, partsB.length);
+/** 自然序比较:数字段按数值,字母段按字典序。"v10" > "v9"(字典序恰好相反)。 */
+function naturalCompare(a: string, b: string): number {
+  const chunks = (s: string) => s.match(/\d+|\D+/g) ?? [];
+  const ax = chunks(a);
+  const bx = chunks(b);
+  const len = Math.max(ax.length, bx.length);
   for (let i = 0; i < len; i++) {
-    const ap = partsA[i] ?? "0";
-    const bp = partsB[i] ?? "0";
-    const an = Number.parseInt(ap, 10);
-    const bn = Number.parseInt(bp, 10);
-    if (Number.isFinite(an) && Number.isFinite(bn) && String(an) === ap && String(bn) === bp) {
-      if (an !== bn) return an > bn ? 1 : -1;
+    const ap = ax[i];
+    const bp = bx[i];
+    if (ap === undefined) return -1;
+    if (bp === undefined) return 1;
+    const an = /^\d+$/.test(ap);
+    const bn = /^\d+$/.test(bp);
+    if (an && bn) {
+      const diff = Number(ap) - Number(bp);
+      if (diff !== 0) return diff > 0 ? 1 : -1;
     } else {
       const cmp = ap.localeCompare(bp);
       if (cmp !== 0) return cmp > 0 ? 1 : -1;
     }
   }
   return 0;
+}
+
+/**
+ * 语义化版本比较。返回值 >0 表示 a 更新。
+ *
+ * ⚠ 2026-12-10 修正 prerelease 段的比较。原实现对非纯数字段直接 localeCompare,于是
+ * `2.0.0-preview-v10` 被判成比 `2.0.0-preview-v9` **更旧**("v10" 按字典序排在 "v9" 前)——
+ * 版本号一进两位数,整条更新链路就静默失效:客户端看不到新版本、清理逻辑还会把刚下好的
+ * 更新包当旧残留删掉。改成自然序(数字段按数值),并补齐 semver 的既有规则:
+ * 主段按数值 > 带 prerelease 的一律低于同主段的正式版 > prerelease 之间按自然序。
+ */
+export function compareSemver(a: string, b: string): number {
+  const split = (v: string) => {
+    const s = v.replace(/^v/i, "").trim();
+    // 只认第一个 '-' 之前为主版本段:2.0.0-preview-v10 → main="2.0.0", pre="preview-v10"
+    const dash = s.indexOf("-");
+    const main = dash >= 0 ? s.slice(0, dash) : s;
+    const pre = dash >= 0 ? s.slice(dash + 1) : "";
+    return { main: main.split("."), pre };
+  };
+  const A = split(a);
+  const B = split(b);
+  const len = Math.max(A.main.length, B.main.length);
+  for (let i = 0; i < len; i++) {
+    const an = Number.parseInt(A.main[i] ?? "0", 10);
+    const bn = Number.parseInt(B.main[i] ?? "0", 10);
+    const av = Number.isFinite(an) ? an : 0;
+    const bv = Number.isFinite(bn) ? bn : 0;
+    if (av !== bv) return av > bv ? 1 : -1;
+  }
+  if (A.pre === B.pre) return 0;
+  // 主段相同:正式版(无 prerelease)高于任何 prerelease。
+  if (!A.pre) return 1;
+  if (!B.pre) return -1;
+  return naturalCompare(A.pre, B.pre);
 }
 
 export function id() {

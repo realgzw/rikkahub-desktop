@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import {
   applyPlaceholders,
   cloneJson,
+  compareSemver,
   deleteById,
   estimateTokens,
   message,
@@ -131,5 +132,30 @@ describe("杂项工具", () => {
     const copy = cloneJson(original);
     copy.nested.list.push(3);
     expect(original.nested.list).toEqual([1, 2]);
+  });
+});
+
+describe("compareSemver(版本比较:主段按数值,prerelease 按自然序)", () => {
+  // 回归(2026-12-10):原实现对 prerelease 段走 localeCompare,"preview-v10" 按字典序排在
+  // "preview-v9" 前,于是 v10 被判成比 v9 旧 —— 客户端看不到新版本,启动清理还会把用户
+  // 刚下好的更新包当旧残留删掉。版本号一进两位数,整条更新链路静默失效。
+  test("两位数版本号不会被当成更旧", () => {
+    expect(Math.sign(compareSemver("2.0.0-preview-v9", "2.0.0-preview-v10"))).toBe(-1);
+    expect(Math.sign(compareSemver("2.0.0-preview-v10", "2.0.0-preview-v9"))).toBe(1);
+    expect(compareSemver("2.0.0-preview-v10", "2.0.0-preview-v10")).toBe(0);
+    expect(Math.sign(compareSemver("2.0.0-preview-v2", "2.0.0-preview-v10"))).toBe(-1);
+    expect(Math.sign(compareSemver("1.10.0", "1.9.0"))).toBe(1);
+  });
+
+  test("正式版高于同主段的 prerelease", () => {
+    expect(Math.sign(compareSemver("2.0.0", "2.0.0-preview-v10"))).toBe(1);
+    expect(Math.sign(compareSemver("2.0.0-preview-v10", "2.0.0"))).toBe(-1);
+    expect(Math.sign(compareSemver("2.0.1", "2.0.0-preview-v10"))).toBe(1);
+  });
+
+  test("前导 v 不影响比较,主段按数值逐段比较", () => {
+    expect(compareSemver("v1.5.0", "1.5.0")).toBe(0);
+    expect(Math.sign(compareSemver("1.5.0", "1.6.0"))).toBe(-1);
+    expect(Math.sign(compareSemver("2.0.0-rc1", "2.0.0-rc2"))).toBe(-1);
   });
 });

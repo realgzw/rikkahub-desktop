@@ -59,15 +59,25 @@ export function sweepCorruptQuarantineIn(dir: string, maxAgeMs = CORRUPT_MAX_AGE
   return removed;
 }
 
-/** updates/:文件名里能解析出语义化版本且 ≤ 当前版本的安装包/解压目录即删。
- *  版本解析不出来的一律保留——安全第一,宁可漏清不可错删。 */
+/** updates/:文件名里能解析出语义化版本且**严格旧于**当前版本的安装包/解压目录即删。
+ *  版本解析不出来的一律保留——安全第一,宁可漏清不可错删。
+ *
+ *  ⚠ 2026-12-10 修正:原来只用 `\d+\.\d+\.\d+` 抓版本,我们的版本号形如 `2.0.0-preview-v9`,
+ *  抓出来是 `2.0.0`,跟当前版本前三位一模一样 → `compareSemver` 判成"等于当前版"→
+ *  "比当前新就跳过"永远不成立 → **用户刚下载好、还没安装的更新包,在下次启动时被当成
+ *  旧残留删掉**。现场:点完下载、程序重启一次,再点"重启并更新"就报
+ *  `Installer not found`。版本串必须连着 prerelease 段一起抓,并且同版/更新的一律不碰。 */
 export function sweepStaleInstallersIn(updatesDir: string, currentVersion: string): string[] {
   const removed: string[] = [];
   let entries: Dirent[];
   try { entries = readdirSync(updatesDir, { withFileTypes: true }); } catch { return removed; }
   for (const entry of entries) {
-    const version = entry.name.match(/\d+\.\d+\.\d+/)?.[0];
-    if (!version || compareSemver(version, currentVersion) > 0) continue;
+    // 先剥掉校验标记与扩展名,否则 `-preview-v9.exe` 会被当成版本串的一部分。
+    const base = entry.name.replace(/\.ok$/i, "").replace(/\.(exe|tar\.gz|tgz|zip|dmg|msi)$/i, "");
+    const version = base.match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.\-]+)?/)?.[0];
+    if (!version) continue;
+    // 只有"确实更旧"才清。相等也要留着:那可能是用户刚下好、正准备装的这一版。
+    if (compareSemver(version, currentVersion) >= 0) continue;
     const fullPath = join(updatesDir, entry.name);
     try {
       if (entry.isDirectory()) rmSync(fullPath, { recursive: true, force: true });
