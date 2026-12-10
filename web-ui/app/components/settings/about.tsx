@@ -45,7 +45,7 @@ export function AboutSection() {
   const { t, i18n } = useTranslation();
   // 内网定制版独立编号:只作面向使用者的版本标识,与 package.json / Cargo.toml 的构建版本
   // (2.0.0-preview-v6)解耦——内网版不跟随上游迭代节奏。
-  const APP_VERSION = "2.0.0-preview-v9";
+  const APP_VERSION = "2.0.0-preview-v10";
 
   // 真实系统版本(走 Tauri OS 插件),异步加载。
   const [systemSummary, setSystemSummary] = React.useState("");
