@@ -2,7 +2,7 @@ import * as React from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clock3, Copy, Ellipsis, Gauge, GitFork, Languages, Pencil, RefreshCw, Share2, Volume2, VolumeX, Trash2, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Clock3, Copy, Ellipsis, FileSpreadsheet, FileText, Gauge, GitFork, Languages, Loader2, Pencil, RefreshCw, Share2, Volume2, VolumeX, Trash2, Zap } from "lucide-react";
 import { useSettingsStore } from "~/stores";
 import { isNoticeOnly, type AssistantProfile, type MessageDto, type MessageNodeDto, type NoticePart, type ProviderProfile, type ProviderModel, type TokenUsage, type UIMessageAnnotation, type UIMessagePart } from "~/types";
 
@@ -10,6 +10,10 @@ import { copyTextToClipboard } from "~/lib/clipboard";
 import { openExternal } from "~/lib/external-link";
 import { useStableMap } from "~/lib/stable-map";
 import { cn } from "~/lib/utils";
+import { exportDataUrlFile } from "~/lib/export-file";
+import { markdownToDocx } from "~/lib/markdown-to-docx";
+import { hasMarkdownTable, markdownToXlsx } from "~/lib/markdown-to-xlsx";
+import { bytesToDataUrl } from "~/lib/zip-write";
 import { getAudioPlaybackKey, stopAudio, useAudioPlaybackKey } from "~/lib/global-audio";
 import { ttsController, useIsTtsActiveForKey } from "~/lib/tts/tts-controller";
 import { prepareSpeechText } from "~/lib/tts/text-filter";
@@ -186,6 +190,60 @@ function hasEditableContent(parts: UIMessagePart[]): boolean {
       part.type === "audio" ||
       part.type === "document",
   );
+}
+
+// ── 交付文件(Word / Excel)──────────────────────────────────────────────────
+// 设计:按钮式,不做工具调用。35B 调结构化工具不稳,且一次成稿要来回改几轮,
+// 工具式会堆 v1/v2/v3 垃圾文件;按钮式每次点击产出一份干净的成品。
+
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+/** 散文长度低于这个数就算"整篇都是表格",存 Word 没意义。 */
+const MIN_PROSE_CHARS = 30;
+
+/** 回答正文(只取 text,思维链与工具痕迹不进交付文件)。 */
+function answerMarkdown(parts: UIMessagePart[]): string {
+  return parts
+    .map((part) => (part.type === "text" ? stripThinkTags(part.text) : ""))
+    .filter((text) => text.trim().length > 0)
+    .join("\n\n")
+    .trim();
+}
+
+/** 去掉表格行后的剩余正文长度(判"整篇都是表格")。 */
+function proseLength(markdown: string): number {
+  return markdown
+    .split("\n")
+    .filter((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("|") || trimmed.startsWith(">")) return false;
+      if (/^[-:\s|]+$/.test(trimmed) && trimmed.includes("|")) return false;
+      if (/^#{1,6}\s/.test(trimmed)) return false;
+      return true;
+    })
+    .join("")
+    .replace(/[\s*_`#>|\-]/g, "").length;
+}
+
+/** 文题:首个标题;没有标题就取第一行,截断到 40 字。 */
+function documentTitle(markdown: string): string {
+  const lines = markdown.split("\n").map((line) => line.trim()).filter(Boolean);
+  for (const line of lines) {
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    if (heading) return heading[1]!.replace(/[*`_]/g, "").trim();
+  }
+  const first = (lines[0] ?? "").replace(/^[*`_>#\s-]+/, "").replace(/[*`_]/g, "").trim();
+  return first.split(/[。!?;:,,]/)[0]!.slice(0, 40).trim();
+}
+
+/** 落盘文件名:文题安全化 + 扩展名(与后端 exports/save 的白名单同向)。 */
+function documentFilename(markdown: string, ext: string, fallback: string): string {
+  const stem = documentTitle(markdown)
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/g, "");
+  return `${(stem || fallback).slice(0, 60)}.${ext}`;
 }
 
 function formatNumber(value: number): string {
@@ -594,6 +652,39 @@ const ChatMessageActionsRow = React.memo(
     const [forking, setForking] = React.useState(false);
     const [copied, setCopied] = React.useState(false);
     const copyTimerRef = React.useRef<number | null>(null);
+    // 交付文件:null = 没在生成,否则是目标格式(用来在按钮上转圈并防重复点击)。
+    const [exporting, setExporting] = React.useState<"docx" | "xlsx" | null>(null);
+
+    const markdown = React.useMemo(
+      () => (message.role === "ASSISTANT" ? answerMarkdown(message.parts) : ""),
+      [message.parts, message.role],
+    );
+
+    const handleExportDocx = React.useCallback(async () => {
+      if (!markdown || exporting) return;
+      setExporting("docx");
+      try {
+        const bytes = markdownToDocx(markdown, { title: documentTitle(markdown) });
+        await exportDataUrlFile(bytesToDataUrl(bytes, DOCX_MIME), documentFilename(markdown, "docx", "回答"));
+      } catch {
+        toast.error(t("chat_message.export_docx_failed"));
+      } finally {
+        setExporting(null);
+      }
+    }, [markdown, exporting, t]);
+
+    const handleExportXlsx = React.useCallback(async () => {
+      if (!markdown || exporting) return;
+      setExporting("xlsx");
+      try {
+        const bytes = markdownToXlsx(markdown);
+        await exportDataUrlFile(bytesToDataUrl(bytes, XLSX_MIME), documentFilename(markdown, "xlsx", "统计表"));
+      } catch {
+        toast.error(t("chat_message.export_xlsx_failed"));
+      } finally {
+        setExporting(null);
+      }
+    }, [markdown, exporting, t]);
 
     const handleCopy = React.useCallback(async () => {
       const text = buildCopyText(message.parts, t);
@@ -748,6 +839,10 @@ const ChatMessageActionsRow = React.memo(
     }, [message.id, onTranslate, translating]);
 
     const canSwitchBranch = Boolean(onSelectBranch) && node.messages.length > 1;
+    // 按钮按内容启用:没有表格时"存为 Excel"置灰;整篇都是表格时"存为 Word"置灰。
+    const tableAvailable = React.useMemo(() => (markdown ? hasMarkdownTable(markdown) : false), [markdown]);
+    const canExportExcel = tableAvailable;
+    const canExportWord = Boolean(markdown) && (!tableAvailable || proseLength(markdown) >= MIN_PROSE_CHARS);
     const canEdit =
       Boolean(onEdit) &&
       (message.role === "USER" || message.role === "ASSISTANT") &&
@@ -777,6 +872,47 @@ const ChatMessageActionsRow = React.memo(
         >
           {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
         </Button>
+
+        {message.role === "ASSISTANT" && markdown && (
+          <>
+            <Button
+              aria-label={t("chat_message.save_as_word")}
+              disabled={actionDisabled || exporting !== null || !canExportWord}
+              className={actionButtonClass}
+              onClick={() => {
+                void handleExportDocx();
+              }}
+              size="icon-xs"
+              title={canExportWord ? t("chat_message.save_as_word") : t("chat_message.save_as_word_disabled")}
+              type="button"
+              variant="ghost"
+            >
+              {exporting === "docx" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <FileText className="size-3.5" />
+              )}
+            </Button>
+            <Button
+              aria-label={t("chat_message.save_as_excel")}
+              disabled={actionDisabled || exporting !== null || !canExportExcel}
+              className={actionButtonClass}
+              onClick={() => {
+                void handleExportXlsx();
+              }}
+              size="icon-xs"
+              title={canExportExcel ? t("chat_message.save_as_excel") : t("chat_message.save_as_excel_disabled")}
+              type="button"
+              variant="ghost"
+            >
+              {exporting === "xlsx" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="size-3.5" />
+              )}
+            </Button>
+          </>
+        )}
 
         {canEdit && (
           <Button

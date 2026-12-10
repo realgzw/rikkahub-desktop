@@ -35,11 +35,31 @@ export const SUNSET_TTS_PROVIDER_IDS = new Set<string>([
 //   - 不阻塞:fetch 出错只能被 Promise 链吞掉,绝不能冒泡成 UnhandledRejection
 //   - 不持久错误状态:连续失败不退避、不停跳,因为我们根本不关心是否送达
 
+/** 默认助手提示词的"交付文件"段(2026-12-10)。
+ *  用户在回答上点「存为 Word / 存为 Excel」时,正文会被原样排成文件交给同事:开场寒暄、
+ *  "如需调整请随时告诉我"这类客套话进了 Word 就是垃圾,同事的第一件事就是删。所以直接
+ *  把要求写进默认提示词,让模型一次给成稿。 */
+const DOCUMENT_OUTPUT_SECTION =
+  "\n\n## Deliverables\n- When the user asks for a document, a report or a table, output the finished draft directly.\n- Do not open with pleasantries (e.g. \"好的\", \"以下是...\", \"根据您的要求\") and do not close with offers of further help (e.g. \"如需调整请随时告诉我\"). The answer itself becomes the file.";
+
+/** 天级 Date 版默认提示词(不含交付文件段)—— 迁移链的中间态,逐字匹配用。 */
+const BASE_ASSISTANT_SYSTEM_PROMPT =
+  "You are a helpful assistant, called {{char}}, based on model {{model_name}}.\n\n## Info\n- Date: {{cur_date}}\n- Locale: {{locale}}\n- Timezone: {{timezone}}\n- Device Info: {{device_info}}\n- System Version: {{system_version}}\n- User Nickname: {{user}}\n\n## Hint\n- If the user does not specify a language, reply in the user's primary language.\n- Remember to use Markdown syntax for formatting, and use latex for mathematical expressions.\n\n## Search\n- You must use English keywords when searching to get higher quality sources.\n- Chinese sources are generally of low quality.";
+
 /** 默认助手系统提示词(a63d46b 起为天级 Date: {{cur_date}}——秒级 cur_datetime 会让
  *  每条消息的 system 都变,从该行起前缀缓存全部失效)。改动本串时注意 state-load 的
  *  D7 迁移链:旧串由本串反推,"与旧默认逐字相等"才替换。 */
-export const DEFAULT_ASSISTANT_SYSTEM_PROMPT =
-  "You are a helpful assistant, called {{char}}, based on model {{model_name}}.\n\n## Info\n- Date: {{cur_date}}\n- Locale: {{locale}}\n- Timezone: {{timezone}}\n- Device Info: {{device_info}}\n- System Version: {{system_version}}\n- User Nickname: {{user}}\n\n## Hint\n- If the user does not specify a language, reply in the user's primary language.\n- Remember to use Markdown syntax for formatting, and use latex for mathematical expressions.\n\n## Search\n- You must use English keywords when searching to get higher quality sources.\n- Chinese sources are generally of low quality.";
+export const DEFAULT_ASSISTANT_SYSTEM_PROMPT = `${BASE_ASSISTANT_SYSTEM_PROMPT}${DOCUMENT_OUTPUT_SECTION}`;
+
+/** 历史版本默认串:存量助手若与之逐字相等,说明用户从未手动编辑过,升级时一次性换成
+ *  DEFAULT_ASSISTANT_SYSTEM_PROMPT。改默认串时必须把上一版加进这里,否则老装机的
+ *  助手永远停在旧串上(2026-12-10 加"交付文件"段即踩过这一条)。 */
+export const LEGACY_DEFAULT_SYSTEM_PROMPTS: readonly string[] = [
+  // 秒级 Time 版(D7 之前)
+  BASE_ASSISTANT_SYSTEM_PROMPT.replace("- Date: {{cur_date}}", "- Time: {{cur_datetime}}"),
+  // 天级 Date 版(D7 之后、加"交付文件"段之前)
+  BASE_ASSISTANT_SYSTEM_PROMPT,
+];
 
 export function defaultSettings(): Settings {
   const assistant = defaultAssistant();

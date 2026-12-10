@@ -16,6 +16,7 @@
 | 5 | 关闭全部内置搜索引擎 | 完成 |
 | 6 | 关于页精简（去外链、加内网定位说明） | 完成 |
 | 7 | 修复大附件撐爆上下文窗口 | 完成 |
+| 8 | 根据附件生成交付文件（存为 Word / 存为 Excel） | 完成 |
 
 ---
 
@@ -500,6 +501,34 @@ export const DEFAULT_DOCUMENT_CONTEXT_WINDOW = 131_072; // 内网模型 n_ctx
 
 排障期间给子进程加过"每次启动写一行"的留痕，被 `process-roles.test.ts` 当场拦下（该测试断言成功路径不许出现 `logs/` 目录）。这个约束是对的：日志是"出事才有"的黑匣子，成功路径留痕会让"logs 存在"这个信号失效。最终形态是**只在失败时落盘** `logs/extract-fail.log`（父侧：退出码 + stderr）与 worker 侧异常栈（子侧：release 版 stderr 被壳吃掉，只有这里拿得到完整栈）。
 
+### 8. 附件成稿（2026-12-10）
+
+需求：拖附件 → "总结一下" → 一键存成 Word；拖附件 → "整理成统计表" → 一键存成 Excel。
+
+**不做工具调用，只做按钮**。35B 调结构化工具不稳，且一次成稿要来回改几轮，工具式必然堆 v1/v2/v3 垃圾文件；按钮式每次点击产出一份干净成品，失败也不留半成品。
+
+**三个手写文件，零外部依赖**（与 `zip-file.ts` / `xlsx.ts` / `ole.ts` 同构）：
+
+| 文件 | 职责 |
+|---|---|
+| `web-ui/app/lib/zip-write.ts` | ZIP 写入，store 模式不压缩（内部 XML 几十 KB，压缩率换来的复杂度不值得） |
+| `web-ui/app/lib/markdown-to-xlsx.ts` | Markdown 表格 → OOXML；inlineStr 写单元格，免 sharedStrings |
+| `web-ui/app/lib/markdown-to-docx.ts` | Markdown → OOXML；公文版式 |
+
+落盘复用 `export-file.ts` 的 `exportDataUrlFile`（base64 data URL → 桌面壳走后端 `exports/save`，toast 自带"在文件夹中显示"），未新增任何接口。
+
+**格式规格**：docx 文题黑体三号居中 / 一级标题黑体四号 / 正文宋体小四、1.5 倍行距、首行缩进 2 字符 / 表格全框线、表头加粗居中、`tblHeader` 跨页重复；xlsx 一表一 sheet、表头加粗+浅底纹+冻结首行、列宽按内容估算（CJK 记 2 字符）、数字右对齐、日期写成序列号+日期格式、金额列（表头含"金额/费用/成本/单价"）千分位两位小数。
+
+**合计行必须写成公式**：`=SUM(B2:B11)` / `=AVERAGE(...)`，workbook 置 `fullCalcOnLoad`，打开即重算。模型给的总数只当"这里有合计"的信号，数值一律交给 Excel —— 模型算错一个数，同事拿去汇报就是事故。三条防呆规则：①占位符（`—`、`/`、`无`）表示"这列不合计"，不硬算；②百分比列不求和（否则出现 272.90% 这种假数），除非模型自己写了带 `%` 的合计；③日期列不合计。
+
+**两处纠错（真机验证才发现）**：
+1. 第一版给 `sectPr` 写了 `docGrid`，1.5 倍行距被吸附到 15.6pt 的整数格，12pt 正文行距变成 31.2pt，整页读起来像双倍行距 —— 去掉 `docGrid`。
+2. 第一版合计行无条件 SUM，完成率列被算成 272.90%；补上占位符/百分比规则后正常。
+
+**按钮与提示词**：回答操作栏（悬停消息出现）新增 `FileText`（存为 Word）与 `FileSpreadsheet`（存为 Excel）。没有 Markdown 表格时 Excel 按钮置灰；散文少于 30 字（整篇都是表格）时 Word 按钮置灰，mouseover 有原因说明。默认助手提示词追加 `## Deliverables` 段：要文档/表格时直接给成稿，不要开场寒暄，不要"如需调整请随时告诉我"——这些话进了 Word，同事第一件事就是删。改默认串必须同步往 `LEGACY_DEFAULT_SYSTEM_PROMPTS` 加旧版，否则老装机的助手永远停在旧串（本次已补，`default-prompt-migration.test.ts` 逐版回归）。
+
+**验收**（`pc-server/scripts/doc-export-smoke.ts`）：fixtures 走生产抽取函数 → 生成 docx/xlsx → 用生产读端 `ZipFileReader` 读回包结构 → LibreOffice `--convert-to pdf` 真打开 → PDF 渲染成 PNG 目视检查版式。12 条结构断言 + 两份 PDF 全部通过。
+
 ---
 
 ## 三、环境与构建
@@ -629,8 +658,9 @@ cargo build --release --features tauri/custom-protocol
 |---|---|
 | pc-server `typecheck` | 0 错误（滤除 pi 内部诊断 28 条）|
 | web-ui `tsc --noEmit` | 0 错误 |
-| pc-server 全量 `bun test` | 1914 通过 / 15 跳过 / 0 失败（228 个文件，1929 项）|
-| web-ui `bun test app` | 514 通过 / 0 失败（50 个文件）|
+| pc-server 全量 `bun test` | 1976 通过 / 15 跳过 / 0 失败（231 个文件，1991 项）|
+| web-ui `bun test app` | 527 通过 / 0 失败（51 个文件）|
+| 附件成稿真机验收 | `bun run scripts/doc-export-smoke.ts` 全绿（两份产物 LibreOffice 转 PDF 通过）|
 
 > Windows 上进程退出后 SQLite/日志句柄未必立刻释放，`android-passthrough.e2e` 的临时目录清理会撞 `EBUSY`。已改为「重试 5 次，仍失败只告警」——清理是 teardown，不该把断言已通过的测试判红。
 
@@ -652,6 +682,11 @@ cargo build --release --features tauri/custom-protocol
 **新增**
 ```
 web-ui/app/lib/app-brand.ts
+web-ui/app/lib/zip-write.ts
+web-ui/app/lib/markdown-to-docx.ts
+web-ui/app/lib/markdown-to-xlsx.ts
+web-ui/app/tests/doc-export.test.ts
+pc-server/scripts/doc-export-smoke.ts
 pc-server/files/xlsx.ts
 pc-server/files/xlsx.test.ts
 pc-server/persistence/internal-entry-only.test.ts

@@ -36,7 +36,7 @@ import { hashFileSha256, rewriteAndroidFileUrlsDeep, rewritePcFileUrlsDeep } fro
 import { writeExtractedTextSidecar } from "../files/index";
 import { rebuildFtsFromNodeTable } from "../conversations/fts";
 import { normalizeRequestStats } from "../api/logs";
-import { DEFAULT_ASSISTANT_SYSTEM_PROMPT, SUNSET_TTS_PROVIDER_IDS, defaultSettings, defaultState } from "../app-config/defaults";
+import { DEFAULT_ASSISTANT_SYSTEM_PROMPT, LEGACY_DEFAULT_SYSTEM_PROMPTS, SUNSET_TTS_PROVIDER_IDS, defaultSettings, defaultState } from "../app-config/defaults";
 import {
   DEFAULT_COMPRESS_PROMPT,
   DEFAULT_OCR_PROMPT,
@@ -148,9 +148,10 @@ export function normalizeState(input: Partial<State>): State {
   // (a63d46b,秒级时间让 system 每条消息都变、前缀缓存从该行起全部失效),但存量用户的
   // 助手仍带旧串。与 R1-11 同一模式:仅对"与旧默认逐字相等"的提示词做一次性替换,
   // 用户改过一个字都不动;无迁移标记,幂等且随备份天然往返。
-  const legacyDefaultPrompt = DEFAULT_ASSISTANT_SYSTEM_PROMPT.replace("- Date: {{cur_date}}", "- Time: {{cur_datetime}}");
+  // 2026-12-10 追加"交付文件"段后,历史默认串不止一个 → 逐条比对(列表见 defaults.ts)。
+  const legacyDefaultPrompts = new Set(LEGACY_DEFAULT_SYSTEM_PROMPTS);
   normalized.settings.assistants = normalized.settings.assistants.map((assistant) =>
-    assistant.systemPrompt === legacyDefaultPrompt
+    legacyDefaultPrompts.has(assistant.systemPrompt)
       ? { ...assistant, systemPrompt: DEFAULT_ASSISTANT_SYSTEM_PROMPT }
       : assistant,
   );
