@@ -25,6 +25,8 @@ export type UpdateInfo = {
   downloadUrl: string;
   fileName: string;
   size: number;
+  /** 发布清单给的 sha256，下载完由后端校验，不一致直接判失败而不是留个坏包。 */
+  sha256?: string;
   cachedInstallerPath?: string | null;
   /** 运行平台，决定走哪种更新应用流程（win→NSIS 安装器，linux→二进制替换）。 */
   platform?: "win" | "mac" | "linux";
@@ -49,6 +51,8 @@ export function UpdateDialog({ info, open, onClose }: UpdateDialogProps) {
   );
   const [installerCached, setInstallerCached] = React.useState(!!info.cachedInstallerPath);
   const [installerLaunching, setInstallerLaunching] = React.useState(false);
+  // 安装包失效时只自动重下一次，防止网络异常时反复下载。
+  const autoRedownloadedRef = React.useRef(false);
 
   const handleClose = () => {
     onClose();
@@ -82,7 +86,7 @@ export function UpdateDialog({ info, open, onClose }: UpdateDialogProps) {
       const res = await fetch(appendWebAuthQuery("/api/update/download"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: info.downloadUrl, fileName: info.fileName }),
+        body: JSON.stringify({ url: info.downloadUrl, fileName: info.fileName, sha256: info.sha256 }),
       });
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       const reader = res.body.getReader();
@@ -146,6 +150,18 @@ export function UpdateDialog({ info, open, onClose }: UpdateDialogProps) {
     } catch (err) {
       const message =
         err instanceof Error ? err.message : typeof err === "string" ? err : t("update.installer_launch_failed");
+      // 安装包"登记过、点的时候却没了"：杀毒/清理软件扫走、下载残留被抹、或路径来自
+      // 上一轮的缓存探测。用户对这一句 Installer not found 无从下手，所以直接自动重下
+      // 一遍，把路径换成新的再请他点一次。只自动重试一次，避免网络真挂时无限循环。
+      if (!autoRedownloadedRef.current && /Installer not found/i.test(message)) {
+        autoRedownloadedRef.current = true;
+        setInstallerPath(null);
+        setInstallerCached(false);
+        setInstallerLaunching(false);
+        toast.error(t("update.installer_stale_redownload"));
+        await downloadAndInstall();
+        return;
+      }
       toast.error(t("update.installer_launch_failed_msg", { message }));
       setInstallerLaunching(false);
     }

@@ -1,7 +1,7 @@
 // api/handlers/update.ts — 应用更新路由（update/check|download|apply|skip）
 // 纪律：检查走单位内网发布源（2026-12-09 改）；下载/覆盖安装流程沿用上游实现。
 
-import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { updatesCacheDir } from "../../foundation/paths";
 import { readWithIdleTimeout } from "../../foundation/net";
@@ -56,7 +56,10 @@ export async function handleUpdateRoutes(request: Request, _url: URL, path: stri
       };
       // 缓存探测只对 Windows 有意义(.exe 安装器可直接启动);Linux 的 tar.gz 不能直接 apply。
       if (!RUNNING_IN_CONTAINER && RUNTIME_PLATFORM === "win") {
-        fields.cachedInstallerPath = probeCachedInstaller(feed.asset, latest, isNewer && !fields.isSkipped);
+        fields.cachedInstallerPath = probeCachedInstaller(feed.asset, latest, isNewer && !fields.isSkipped, {
+          size: feed.size,
+          sha256: feed.sha256,
+        });
       }
       return json(fields);
     } catch (err) {
@@ -73,12 +76,13 @@ export async function handleUpdateRoutes(request: Request, _url: URL, path: stri
     // 流式下载:响应是 text/event-stream,边下载边写盘边推 progress 事件,完成推 done(含
     // 本地路径)/error。前端用 fetch + ReadableStream 解析——之前用 arrayBuffer 一次性下完
     // 才返回,前端 XHR onprogress 下载期间收不到任何字节,进度条纹丝不动。
-    let body: { url?: string; fileName?: string };
+    let body: { url?: string; fileName?: string; sha256?: string };
     try {
-      body = await readJson<{ url?: string; fileName?: string }>(request);
+      body = await readJson<{ url?: string; fileName?: string; sha256?: string }>(request);
     } catch {
       return error("Invalid request body", 400);
     }
+    const expectedSha = String(body.sha256 ?? "").trim().toLowerCase();
     const url = String(body.url ?? "").trim();
     // 只放行内网发布源、GitHub 与自建 R2 镜像,缩小 URL 被篡改时的攻击面。
     // 批次二 R5-5:R2 侧此前用 pub-[a-f0-9]+\.r2\.dev 泛匹配,等于放行【任何人】的 R2
@@ -164,6 +168,23 @@ export async function handleUpdateRoutes(request: Request, _url: URL, path: stri
           }
           await writer.end();
           writer = null;
+
+          // 落盘后立刻按发布清单校验 sha256。内网是明文 http，中间还可能被代理或缓存
+          // 改坏；"下完了但包是坏的"比"下载失败"更难查——用户点安装才炸，而且报的不
+          // 是下载错误。校验不过就删掉，让重试重新下。
+          if (expectedSha) {
+            const actual = new Bun.CryptoHasher("sha256")
+              .update(await Bun.file(targetPath).arrayBuffer())
+              .digest("hex");
+            if (actual !== expectedSha) {
+              try { unlinkSync(targetPath); } catch { /* 可能已被删 */ }
+              send({ type: "error", message: "安装包校验失败（与发布清单不一致），请重试；反复失败请联系管理员重新发布" });
+              return;
+            }
+            // 校验通过就写同名 .ok 标记。检查更新据此认定"这一版完整可用"，不必每次都
+            // 把 91MB 哈希一遍（见 updates/index.ts 的 probeCachedInstaller）。
+            try { writeFileSync(`${targetPath}.ok`, expectedSha, "utf8"); } catch { /* 标记写不了最多下次重下 */ }
+          }
           downloadComplete = true;
 
           if (RUNTIME_PLATFORM === "win") {

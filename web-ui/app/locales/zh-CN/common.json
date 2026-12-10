@@ -253,6 +253,7 @@
     "installer_launched": "安装程序已启动，应用即将退出",
     "installer_launch_failed": "启动安装程序失败",
     "installer_launch_failed_msg": "启动安装程序失败：{{message}}",
+    "installer_stale_redownload": "安装包已失效（可能被安全软件清理），正在重新下载，下载完再点一次即可",
     "applied_restart": "更新已应用，请重启应用生效",
     "apply_failed": "应用更新失败"
   },

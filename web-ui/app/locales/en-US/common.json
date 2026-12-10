@@ -253,6 +253,7 @@
     "installer_launched": "Installer launched; the app will exit shortly",
     "installer_launch_failed": "Failed to launch installer",
     "installer_launch_failed_msg": "Failed to launch installer: {{message}}",
+    "installer_stale_redownload": "The installer file is gone (likely removed by security software). Re-downloading now — click again once it finishes",
     "applied_restart": "Update applied. Restart the app to take effect",
     "apply_failed": "Failed to apply update"
   },

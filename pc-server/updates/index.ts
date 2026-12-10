@@ -63,7 +63,7 @@ export function writeSkippedVersion(version: string) {
 // 一次同步本处 + tauri.conf.json + Cargo.toml 三处；请勿手改单处（CI 的
 // check-version-sync.ts 会红灯）。更新检查用本值对比 GitHub release tag，
 // 关于页也原样展示。
-export const APP_VERSION = "2.0.0-preview-v8";
+export const APP_VERSION = "2.0.0-preview-v9";
 
 export async function fetchGithubLatestRelease(repo: string): Promise<GithubRelease> {
   const res = await fetchWithTimeout(`https://api.github.com/repos/${repo}/releases/latest`, {
@@ -107,22 +107,50 @@ export async function fetchLatestReleaseFromHtmlRedirect(repo: string): Promise<
 //
 // 仅 Windows 调用(buildResponse 里按平台过滤):Linux 的更新是 tar.gz,需要解压后才能
 // apply,缓存的 tar.gz 没法直接用,所以 Linux 走"每次重新下载解压"的路径,见 update/download。
-export function probeCachedInstaller(fileName: string, tag: string, isNewer: boolean): string | null {
+export function probeCachedInstaller(
+  fileName: string,
+  tag: string,
+  isNewer: boolean,
+  expected?: { size?: number; sha256?: string },
+): string | null {
   if (!isNewer || !fileName) return null;
+  const wantSize = Number(expected?.size ?? 0);
+  const wantSha = String(expected?.sha256 ?? "").trim().toLowerCase();
+
+  // 只认"清单里这一版、并且确实完整"的文件。
+  //
+  // 原来只判 size > 0,于是下载中断留下的半截包、上一版的残留、甚至别人手工丢进来的
+  // 同名 exe 都会被当成"已下载完成"直接呈现给用户 —— 点下去才报 Installer not found,
+  // 用户完全不知道该干什么。size 精确比对能挡住绝大多数情况,是 O(1) 的。
+  //
+  // sha256 不在这里现算:91MB 每次检查更新都哈希一遍太贵。下载完成时已把校验值写进
+  // 同名 `.ok`,这里只比对标记 —— 没有标记就等于"没校验过",不认。
+  const acceptable = (candidate: string): boolean => {
+    try {
+      const size = statSync(candidate).size;
+      if (size <= 0) return false;
+      if (wantSize > 0 && size !== wantSize) return false;
+      if (!wantSha) return true;
+      const okPath = `${candidate}.ok`;
+      if (!existsSync(okPath)) return false;
+      return readFileSync(okPath, "utf8").trim().toLowerCase() === wantSha;
+    } catch {
+      return false;
+    }
+  };
+
   try {
     const tmpDir = updatesCacheDir;
     if (!existsSync(tmpDir)) return null;
     const canonical = join(tmpDir, fileName);
-    if (existsSync(canonical) && statSync(canonical).size > 0) {
+    if (existsSync(canonical) && acceptable(canonical)) {
       return canonical;
     }
     for (const entry of readdirSync(tmpDir)) {
       if (!/\.exe$/i.test(entry)) continue;
       if (tag && !entry.includes(tag)) continue;
       const candidate = join(tmpDir, entry);
-      try {
-        if (statSync(candidate).size > 0) return candidate;
-      } catch { /* ignore */ }
+      if (acceptable(candidate)) return candidate;
     }
   } catch (cacheErr) {
     console.warn("[update/check] cache scan failed:", cacheErr);
