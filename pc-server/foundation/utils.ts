@@ -3,6 +3,17 @@
 
 import type { JsonValue, Message, MessagePart, TextPart, ToolOutputEntry } from "./types";
 
+/**
+ * 版本号是否是可发布的形态：只认三段数字 x.y.z。
+ *
+ * 不做成"宽松校验"是有意的：带 prerelease 的版本串(2.0.0-preview-v10)在实际事故里
+ * 制造过两种静默失败——比较器按字典序判成更旧、清理逻辑截断成 2.0.0 误删新包。
+ * 发布链路上任何一处拿到非法版本号都应当立刻报错，而不是带着它继续走。
+ */
+export function isReleaseVersion(v: string): boolean {
+  return /^\d+\.\d+\.\d+$/.test(v.trim());
+}
+
 /** 自然序比较:数字段按数值,字母段按字典序。"v10" > "v9"(字典序恰好相反)。 */
 function naturalCompare(a: string, b: string): number {
   const chunks = (s: string) => s.match(/\d+|\D+/g) ?? [];

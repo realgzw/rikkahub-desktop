@@ -13,10 +13,18 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const newVersion = process.argv[2];
-// 接受 x.y.z 与带 prerelease 后缀的 x.y.z-preview/.beta.N 等(semver);Tauri nsis 文件名、
-// Cargo semver、check-version-sync 均兼容该形态。
-if (!newVersion || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(newVersion)) {
-  console.error("用法: bun run version:bump <x.y.z[-prerelease]>（例如 2.0.0-preview）");
+// 只接受三段数字（x.y.z）。
+//
+// 这里刻意不放行 prerelease（2.0.0-preview-v10 那种）。2026-12-10 实测过它的代价：
+// prerelease 段里的数字按什么规则比较完全取决于实现，稍一失手（字典序 vs 数值）就会得出
+// "v10 比 v9 旧"这种结论，后果是客户端收不到更新、启动清理还会删掉刚下好的包——而两边
+// 都不报错。版本号是基础设施，宁可少一种写法，也不要多一个静默失败的岔路。
+if (!newVersion || !/^\d+\.\d+\.\d+$/.test(newVersion)) {
+  console.error("用法: bun run version:bump <x.y.z>（例如 2.0.11）");
+  if (newVersion && /^\d+\.\d+\.\d+-/.test(newVersion)) {
+    console.error("不接受带 prerelease 的版本号：它的比较语义容易分叉，历史上已因此漏发过更新。");
+    console.error("要继续迭代就递增最后一位（2.0.10 → 2.0.11）。");
+  }
   process.exit(1);
 }
 

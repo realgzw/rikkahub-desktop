@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { updatesCacheDir } from "../../foundation/paths";
 import { readWithIdleTimeout } from "../../foundation/net";
 import { RUNNING_IN_CONTAINER, RUNTIME_PLATFORM } from "../../foundation/platform";
-import { compareSemver } from "../../foundation/utils";
+import { compareSemver, isReleaseVersion } from "../../foundation/utils";
 import {
   APP_VERSION,
   fetchIntranetFeed,
@@ -35,6 +35,11 @@ export async function handleUpdateRoutes(request: Request, _url: URL, path: stri
     try {
       const feed = await fetchIntranetFeed();
       const latest = feed.version;
+      // 清单版本号必须是 x.y.z。非法形态(带 prerelease 的 2.0.0-preview-v10)过去会让
+      // 比较器按字典序给出"比 v9 旧"的结论,客户端于是静默收不到更新——报错比沉默好。
+      if (!isReleaseVersion(latest)) {
+        return error(`发布清单的版本号格式非法：「${latest}」。发布源应只使用三段数字（如 2.0.11）`, 502);
+      }
       const isNewer = compareSemver(latest, APP_VERSION) > 0;
       const skipped = readSkippedVersion();
       const fields: Record<string, unknown> = {

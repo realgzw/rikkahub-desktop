@@ -144,11 +144,12 @@ export const INTERNAL_CONTEXT_WINDOW = 131_072;
 
 > **注意 `Linger=no`**：服务器重启后要等 `gzw` 登录才会自启。要开机即起，需 root 执行一次 `loginctl enable-linger gzw`。目前重启后需要人工登一次。
 
-### 发布流程（一条命令）
+### 发布流程（两条命令）
 
 ```cmd
-publish.cmd 2.0.0-preview-v7 "修复 xxx;新增 yyy"
-publish.cmd 2.0.0-preview-v7 "只改配置" --skip-build
+bun run version:bump 2.0.11                                  rem 先改版本号（pc-server 下）
+publish.cmd "修复 xxx;新增 yyy"                                rem 构建 + 上传
+publish.cmd "只改配置" --skip-build                            rem 只收集 + 上传
 ```
 
 内部做五件事：
@@ -158,7 +159,11 @@ publish.cmd 2.0.0-preview-v7 "只改配置" --skip-build
 4. 重命名 ASCII + 算 SHA-256 + 生成 `latest.json`
 5. scp 到服务器 + curl 自检
 
-**版本号不在脚本里改**——要改 `tauri.conf.json` / `Cargo.toml` / `package.json` 三处（`bun run version:bump <x.y.z>` 一次同步）。
+**版本号只有一个入口，且不在发布命令里**：`bun run version:bump <x.y.z>` 一次改四处（`updates/index.ts` 的 `APP_VERSION`、`tauri.conf.json`、`Cargo.toml`、`about.tsx`），`publish.cmd` 再用 `print-version.mjs` 从 `tauri.conf.json` 读回来，命令行不接受版本号参数。
+
+这条约束是 2026-12-10 换来的：以前版本号要在发布命令里再手打一次，打错一位就发出版本号倒退的包——所有人都收不到更新，而发布源、安装包、下载页三处看起来都正常。
+
+**版本号只用三段数字（`2.0.11`）**，不带 `preview` 之类后缀。带后缀的形态（`2.0.0-preview-v10`）在比较时按什么规则排序取决于实现，2026-12-10 就因此把 v10 判成了比 v9 旧，导致所有旧版客户端收不到更新。`version:bump` 和 `latest.json` 生成都硬校验这一点。
 
 ### 客户端"检查更新"（已改到内网源）
 

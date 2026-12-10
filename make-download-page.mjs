@@ -105,7 +105,7 @@ const html = `<!DOCTYPE html>
     </div>
 
     <a class="btn" href="${feed.asset}" download>下载安装包</a>
-    <p class="hint">已装旧版的机器，打开软件 → 设置 › 关于 › 检查更新，可直接升级</p>
+    <p class="hint">装过旧版的机器（版本号里带 preview 的），请直接下载本安装包覆盖安装——旧版的更新检查看不到这一版，装上之后就恢复正常。</p>
 
     <h2>软件简介</h2>
     <div class="about">

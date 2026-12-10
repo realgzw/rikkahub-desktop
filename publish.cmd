@@ -6,26 +6,40 @@ rem ===========================================================================
 rem  publish.cmd - build and publish to the intranet release server (8081)
 rem
 rem  Usage:
-rem    publish.cmd 2.0.0-preview-v7 "fix xxx;add yyy"      full: build + upload
-rem    publish.cmd 2.0.0-preview-v7 "fix xxx" --skip-build upload only
+rem    publish.cmd "fix xxx;add yyy"                  full: build + upload
+rem    publish.cmd "fix xxx" --skip-build             collect + upload only
 rem
-rem  This script does NOT bump the version. Do that first, in pc-server:
-rem      bun run version:bump 2.0.0-preview-v7
+rem  The version is NOT a parameter. It is read from
+rem  web-ui/src-tauri/tauri.conf.json (print-version.mjs), so there is exactly
+rem  one source of truth. Typing it again here used to be a whole class of
+rem  silent failure: one wrong digit publishes a version that sorts *below*
+rem  what is already installed, nobody gets the update, and nothing errors.
+rem
+rem  Bump it first, in pc-server:
+rem      bun run version:bump 2.0.11
 rem
 rem  Keep this file ASCII-only and CRLF: cmd.exe parses .cmd in the ANSI
 rem  codepage (GBK here), so UTF-8 Chinese comments break line parsing.
 rem  Avoid nested parenthesised if-blocks for the same reason.
 rem ===========================================================================
 
-set "VER=%~1"
-set "NOTES=%~2"
-if "%VER%"=="" goto usage
+set "NOTES=%~1"
+if "%NOTES%"=="" goto usage
 
 set "SKIP="
-if /i "%~3"=="--skip-build" set "SKIP=1"
+if /i "%~2"=="--skip-build" set "SKIP=1"
 
 set "REPO=%~dp0"
 if "%REPO:~-1%"=="\" set "REPO=%REPO:~0,-1%"
+
+rem single source of truth for the version; empty output means the conf is
+rem missing or the version is not x.y.z, and print-version.mjs exits 1.
+for /f "delims=" %%V in ('node "%REPO%\print-version.mjs"') do set "VER=%%V"
+if "%VER%"=="" goto fail_version
+echo ============================================================
+echo  Intranet AI Tool - publish %VER%
+echo ============================================================
+
 set "REL=%REPO%\dist\release"
 set "BUNDLE=%REPO%\web-ui\src-tauri\target\release\bundle\nsis"
 set "ASSET=IntranetAI-Setup-%VER%.exe"
@@ -124,7 +138,11 @@ set "COPIED=1"
 goto :eof
 
 :usage
-echo Usage: publish.cmd ^<version^> "note1;note2" [--skip-build]
+echo Usage: publish.cmd "note1;note2" [--skip-build]
+goto :eof
+
+:fail_version
+echo [FAIL] version - tauri.conf.json missing or not x.y.z (run: bun run version:bump 2.0.11)
 goto :eof
 
 :fail_compile
